@@ -18,11 +18,15 @@ import {
   Trash2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthProvider';
 import { fetchSessionHistory } from '../services/workout.service';
+import { useWorkoutStore } from '../stores/workoutStore';
 
 export default function HistoryPage() {
+  const navigate = useNavigate();
   const { user } = useAuth();
+  const { workout } = useWorkoutStore();
   const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
 
@@ -222,6 +226,31 @@ export default function HistoryPage() {
           </button>
         </div>
       </header>
+
+      {/* Banner de Entrenamiento Activo o Pendiente de Guardar */}
+      {workout && workout.exercises.some((ex) => ex.sets && ex.sets.length > 0) && (
+        <div className="bg-lime-400/10 border border-lime-400/30 rounded-2xl p-4 flex items-center justify-between gap-3 mb-6 shadow-lg shadow-lime-400/5">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-lime-400/20 flex items-center justify-center shrink-0">
+              <Flame className="w-5 h-5 text-lime-400 animate-pulse" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-black text-lime-400 uppercase tracking-wide truncate">
+                Entrenamiento pendiente en teléfono
+              </p>
+              <p className="text-[11px] text-zinc-400 font-mono">
+                {workout.exercises.length} {workout.exercises.length === 1 ? 'ejercicio registrado' : 'ejercicios registrados'}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => navigate(workout.phase === 'finished' ? '/workout/summary' : '/workout/active')}
+            className="bg-lime-400 hover:bg-lime-300 text-zinc-950 font-black text-xs px-3.5 py-2.5 rounded-xl uppercase tracking-wider shrink-0 transition-all active:scale-95"
+          >
+            {workout.phase === 'finished' ? 'Guardar' : 'Continuar'}
+          </button>
+        </div>
+      )}
 
       {/* Loading Skeleton */}
       {isLoading ? (

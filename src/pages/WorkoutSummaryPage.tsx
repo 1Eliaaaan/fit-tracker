@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CheckCircle2, TrendingUp, Clock, Activity, Dumbbell, ArrowLeft } from 'lucide-react';
+import { CheckCircle2, TrendingUp, Clock, Activity, Dumbbell, ArrowLeft, AlertTriangle, RefreshCw } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useAuth } from '../contexts/AuthProvider';
 import { useWorkoutStore } from '../stores/workoutStore';
@@ -16,9 +16,11 @@ export default function WorkoutSummaryPage() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [aiSummary, setAiSummary] = useState<SessionAISummary | null>(null);
   const [isAiLoading, setIsAiLoading] = useState(false);
-  const [isPersisting, setIsPersisting] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const persisted = useRef(false);
+  const [isPersisting, setIsPersisting] = useState(false);
+  const [persistenceError, setPersistenceError] = useState<string | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [retryTrigger, setRetryTrigger] = useState(0);
+  const isSaving = useRef(false);
 
   // Duration calculation
   const durationSecs = workout
@@ -34,18 +36,20 @@ export default function WorkoutSummaryPage() {
     0
   ) ?? 0;
 
-  useEffect(() => {
-    if (!workout || !user || persisted.current) return;
-    persisted.current = true;
+  const performSave = async () => {
+    if (!workout || !user || isSaving.current || sessionId) return;
+    isSaving.current = true;
+    setIsPersisting(true);
+    setPersistenceError(null);
 
-    (async () => {
+    try {
+      const sid = await persistActiveWorkout(user.id, workout, durationSecs);
+      setSessionId(sid);
+      setIsPersisting(false);
+
+      // Now generate AI summary in background
+      setIsAiLoading(true);
       try {
-        const sid = await persistActiveWorkout(user.id, workout, durationSecs);
-        setSessionId(sid);
-        setIsPersisting(false);
-
-        // Now generate AI summary
-        setIsAiLoading(true);
         const [savedSession, userProfile] = await Promise.all([
           fetchSessionById(sid),
           fetchProfile(user.id).catch(() => null),
@@ -59,7 +63,6 @@ export default function WorkoutSummaryPage() {
           accessToken: session?.access_token ?? '',
         });
 
-
         setAiSummary({
           id: '',
           session_id: sid,
@@ -70,17 +73,40 @@ export default function WorkoutSummaryPage() {
           created_at: new Date().toISOString(),
         });
       } catch (err: any) {
-        console.error('Summary error:', err);
-        setError('No se pudo generar el análisis de IA. Los datos del entrenamiento sí se guardaron.');
+        console.warn('AI summary error:', err);
+        setAiError('No se pudo generar el análisis de IA por ahora. Los datos del entrenamiento sí están guardados con éxito.');
       } finally {
         setIsAiLoading(false);
-        setIsPersisting(false);
       }
-    })();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    } catch (err: any) {
+      console.error('Persistence error:', err);
+      setPersistenceError(
+        'Hubo un problema de conexión al guardar el entrenamiento en la base de datos. Tus datos siguen intactos en esta pantalla. Por favor toca "Reintentar Guardar".'
+      );
+      setIsPersisting(false);
+    } finally {
+      isSaving.current = false;
+    }
+  };
+
+  useEffect(() => {
+    if (workout && user && !sessionId) {
+      performSave();
+    }
+  }, [workout, user, retryTrigger]);
+
+  const handleRetry = () => {
+    isSaving.current = false;
+    setRetryTrigger((prev) => prev + 1);
+  };
 
   const handleGoHome = () => {
+    if (!sessionId && workout) {
+      const confirmExit = window.confirm(
+        '⚠️ ATENCIÓN: Tu entrenamiento todavía NO se ha guardado en la base de datos. Si sales ahora, podrías perderlo.\n\n¿Estás seguro de que deseas salir?'
+      );
+      if (!confirmExit) return;
+    }
     cancelWorkout();
     navigate('/dashboard', { replace: true });
   };
@@ -109,16 +135,53 @@ export default function WorkoutSummaryPage() {
         animate={{ opacity: 1, y: 0 }}
         className="text-center py-8"
       >
-        <div className="bg-lime-400/10 border border-lime-400/20 w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-4">
-          <CheckCircle2 className="w-10 h-10 text-lime-400" />
+        <div className={`w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-4 border ${
+          persistenceError
+            ? 'bg-red-500/10 border-red-500/30 text-red-400'
+            : 'bg-lime-400/10 border-lime-400/20 text-lime-400'
+        }`}>
+          {persistenceError ? (
+            <AlertTriangle className="w-10 h-10" />
+          ) : (
+            <CheckCircle2 className="w-10 h-10" />
+          )}
         </div>
         <h1 className="text-3xl font-black uppercase tracking-tight leading-tight">
           Entrenamiento<br />Completado
         </h1>
-        <p className="text-zinc-500 font-mono text-xs mt-2 uppercase tracking-widest">
-          {isPersisting ? 'Guardando...' : sessionId ? '✓ Guardado' : ''}
+        <p className="font-mono text-xs mt-2 uppercase tracking-widest">
+          {isPersisting ? (
+            <span className="text-yellow-400 animate-pulse">Guardando en la nube...</span>
+          ) : sessionId ? (
+            <span className="text-lime-400">✓ Guardado en base de datos</span>
+          ) : persistenceError ? (
+            <span className="text-red-400">⚠️ No sincronizado con la nube</span>
+          ) : (
+            ''
+          )}
         </p>
       </motion.header>
+
+      {/* Persistence Error Alert & Retry */}
+      {persistenceError && (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="mb-6 bg-red-950/40 border border-red-500/40 rounded-2xl p-4 text-center space-y-3"
+        >
+          <p className="text-xs text-red-300 font-mono leading-relaxed">
+            {persistenceError}
+          </p>
+          <button
+            onClick={handleRetry}
+            disabled={isPersisting}
+            className="w-full bg-red-500 hover:bg-red-400 active:scale-95 text-zinc-950 font-black py-3 rounded-xl uppercase text-xs tracking-wider transition-all flex items-center justify-center gap-2"
+          >
+            <RefreshCw className={`w-4 h-4 ${isPersisting ? 'animate-spin' : ''}`} />
+            {isPersisting ? 'Reintentando...' : 'Reintentar Guardar Ahora'}
+          </button>
+        </motion.div>
+      )}
 
       {/* Quick metrics */}
       <motion.div
@@ -163,8 +226,8 @@ export default function WorkoutSummaryPage() {
             <div className="h-3 bg-zinc-800 rounded w-5/6" />
             <div className="h-3 bg-zinc-800 rounded w-4/5" />
           </div>
-        ) : error ? (
-          <p className="text-zinc-600 text-xs font-mono italic">{error}</p>
+        ) : aiError ? (
+          <p className="text-zinc-600 text-xs font-mono italic">{aiError}</p>
         ) : aiSummary?.summary_text ? (
           <p className="text-zinc-300 leading-relaxed text-sm border-l-2 border-lime-400/40 pl-3">
             {aiSummary.summary_text}
