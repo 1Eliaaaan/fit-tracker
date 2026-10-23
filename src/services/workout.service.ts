@@ -167,6 +167,109 @@ export async function updateExerciseSet(
   return data;
 }
 
+// ─── Creación y Adición Manual a Sesiones ────────────────────────
+
+export async function createManualSession(
+  userId: string,
+  dateStr: string,
+  durationMins: number,
+  exercises: {
+    exerciseId: string;
+    exerciseName: string;
+    category: string;
+    sets: { reps: number; weight_kg: number }[];
+  }[]
+): Promise<string> {
+  const startedAt = new Date(`${dateStr}T10:00:00`).toISOString();
+  const durationSecs = Math.max(1, durationMins) * 60;
+  const finishedAt = new Date(new Date(startedAt).getTime() + durationSecs * 1000).toISOString();
+
+  // 1. Insert session
+  const { data: session, error: sErr } = await supabase
+    .from('workout_sessions')
+    .insert({
+      user_id: userId,
+      started_at: startedAt,
+      finished_at: finishedAt,
+      duration_secs: durationSecs,
+      notes: 'Sesión registrada manualmente',
+    })
+    .select()
+    .single();
+  if (sErr) throw sErr;
+
+  const sessionId = session.id;
+
+  // 2. Insert exercises and sets
+  for (let i = 0; i < exercises.length; i++) {
+    const ex = exercises[i];
+    const { data: dbEx, error: exErr } = await supabase
+      .from('session_exercises')
+      .insert({
+        session_id: sessionId,
+        user_id: userId,
+        exercise_id: ex.exerciseId,
+        exercise_name: ex.exerciseName,
+        category: ex.category,
+        order_index: i,
+      })
+      .select()
+      .single();
+    if (exErr) throw exErr;
+
+    if (ex.sets && ex.sets.length > 0) {
+      const setsPayload = ex.sets.map((s, sIdx) => ({
+        session_exercise_id: dbEx.id,
+        user_id: userId,
+        set_number: sIdx + 1,
+        reps: s.reps,
+        weight_kg: s.weight_kg,
+        rest_secs: 90,
+      }));
+
+      const { error: setsErr } = await supabase
+        .from('exercise_sets')
+        .insert(setsPayload);
+      if (setsErr) throw setsErr;
+    }
+  }
+
+  return sessionId;
+}
+
+export async function addSetToExistingExercise(
+  sessionExerciseId: string,
+  userId: string,
+  setNumber: number,
+  reps: number,
+  weight_kg: number
+): Promise<ExerciseSet> {
+  return await addExerciseSet(sessionExerciseId, userId, {
+    set_number: setNumber,
+    reps,
+    weight_kg,
+    rest_secs: 90,
+  });
+}
+
+export async function addExerciseToExistingSession(
+  sessionId: string,
+  userId: string,
+  exerciseId: string,
+  exerciseName: string,
+  category: string,
+  orderIndex: number
+): Promise<SessionExercise> {
+  return await addSessionExercise(
+    sessionId,
+    userId,
+    exerciseId,
+    exerciseName,
+    category,
+    orderIndex
+  );
+}
+
 // ─── Delete functions ────────────────────────────────────────────
 
 export async function deleteWorkoutSession(sessionId: string): Promise<void> {

@@ -15,13 +15,22 @@ import {
   Flame,
   X,
   Pencil,
-  Trash2
+  Trash2,
+  Plus,
+  Search,
+  Check,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthProvider';
-import { fetchSessionHistory } from '../services/workout.service';
+import {
+  fetchSessionHistory,
+  createManualSession,
+  addSetToExistingExercise,
+  addExerciseToExistingSession,
+} from '../services/workout.service';
 import { useWorkoutStore } from '../stores/workoutStore';
+import { ALL_MUSCLE_GROUPS, searchExercises, MuscleGroup, ExerciseInfo } from '../data/exercises';
 
 export default function HistoryPage() {
   const navigate = useNavigate();
@@ -110,6 +119,174 @@ export default function HistoryPage() {
     }
   };
 
+  // Manual Session State
+  const [isManualModalOpen, setIsManualModalOpen] = useState(false);
+  const [manualDate, setManualDate] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
+  const [manualDuration, setManualDuration] = useState(60);
+  const [manualExercises, setManualExercises] = useState<{
+    tempId: string;
+    exerciseId: string;
+    exerciseName: string;
+    category: string;
+    sets: { reps: number; weight_kg: number }[];
+  }[]>([]);
+  const [isSavingManual, setIsSavingManual] = useState(false);
+
+  // Exercise Picker State (for adding exercises to manual session or existing sessions)
+  const [isPickerOpen, setIsPickerOpen] = useState(false);
+  const [pickerContext, setPickerContext] = useState<
+    | { mode: 'manual' }
+    | { mode: 'existing'; sessionId: string }
+    | null
+  >(null);
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [pickerCategory, setPickerCategory] = useState<MuscleGroup | null>(null);
+
+  const handleOpenManualModal = (initialDate?: string) => {
+    if (initialDate) setManualDate(initialDate);
+    setIsManualModalOpen(true);
+  };
+
+  const handleAddExerciseToManual = (ex: ExerciseInfo) => {
+    setManualExercises(prev => [
+      ...prev,
+      {
+        tempId: crypto.randomUUID(),
+        exerciseId: ex.id,
+        exerciseName: ex.name,
+        category: ex.category,
+        sets: [
+          { reps: 10, weight_kg: 20 },
+          { reps: 10, weight_kg: 20 },
+          { reps: 10, weight_kg: 20 },
+        ],
+      },
+    ]);
+    setIsPickerOpen(false);
+    setPickerSearch('');
+  };
+
+  const handleAddSetToManual = (tempId: string) => {
+    setManualExercises(prev =>
+      prev.map(ex => {
+        if (ex.tempId !== tempId) return ex;
+        const lastSet = ex.sets[ex.sets.length - 1];
+        return {
+          ...ex,
+          sets: [
+            ...ex.sets,
+            { reps: lastSet?.reps ?? 10, weight_kg: lastSet?.weight_kg ?? 20 },
+          ],
+        };
+      })
+    );
+  };
+
+  const handleUpdateManualSet = (tempId: string, setIdx: number, field: 'reps' | 'weight_kg', val: number) => {
+    setManualExercises(prev =>
+      prev.map(ex => {
+        if (ex.tempId !== tempId) return ex;
+        const updatedSets = [...ex.sets];
+        updatedSets[setIdx] = { ...updatedSets[setIdx], [field]: val };
+        return { ...ex, sets: updatedSets };
+      })
+    );
+  };
+
+  const handleDeleteManualSet = (tempId: string, setIdx: number) => {
+    setManualExercises(prev =>
+      prev.map(ex => {
+        if (ex.tempId !== tempId) return ex;
+        return { ...ex, sets: ex.sets.filter((_, i) => i !== setIdx) };
+      })
+    );
+  };
+
+  const handleDeleteManualExercise = (tempId: string) => {
+    setManualExercises(prev => prev.filter(ex => ex.tempId !== tempId));
+  };
+
+  const handleSaveManualSession = async () => {
+    if (!user) return;
+    if (manualExercises.length === 0) {
+      alert("Por favor agrega al menos un ejercicio a la sesión.");
+      return;
+    }
+    const hasSets = manualExercises.some(ex => ex.sets.length > 0);
+    if (!hasSets) {
+      alert("Por favor agrega al menos una serie a los ejercicios.");
+      return;
+    }
+
+    try {
+      setIsSavingManual(true);
+      await createManualSession(user.id, manualDate, manualDuration, manualExercises);
+      await refetch();
+      setIsManualModalOpen(false);
+      setManualExercises([]);
+      setSelectedCalendarDay(manualDate);
+    } catch (e: any) {
+      console.error(e);
+      alert("Error al guardar la sesión: " + (e.message || "Error desconocido"));
+    } finally {
+      setIsSavingManual(false);
+    }
+  };
+
+  // Handlers for existing sessions in history
+  const handleAddSetToExercise = async (sessionExerciseId: string, currentSetsCount: number, defaultReps: number, defaultWeightKg: number) => {
+    if (!user) return;
+    try {
+      await addSetToExistingExercise(sessionExerciseId, user.id, currentSetsCount + 1, defaultReps, defaultWeightKg);
+      await refetch();
+    } catch (e) {
+      alert("Error al agregar serie");
+    }
+  };
+
+  const handleOpenAddExerciseToExisting = (sessionId: string) => {
+    setPickerContext({ mode: 'existing', sessionId });
+    setIsPickerOpen(true);
+  };
+
+  const handleSelectPickerExercise = async (ex: ExerciseInfo) => {
+    if (!pickerContext) return;
+    if (pickerContext.mode === 'manual') {
+      handleAddExerciseToManual(ex);
+    } else if (pickerContext.mode === 'existing' && user) {
+      try {
+        const session = sessions.find((s: any) => s.id === pickerContext.sessionId);
+        const orderIdx = (session?.session_exercises?.length || 0);
+        const dbEx = await addExerciseToExistingSession(
+          pickerContext.sessionId,
+          user.id,
+          ex.id,
+          ex.name,
+          ex.category,
+          orderIdx
+        );
+        // Add 1 default set
+        await addSetToExistingExercise(dbEx.id, user.id, 1, 10, 20);
+        await refetch();
+        setIsPickerOpen(false);
+        setPickerSearch('');
+      } catch (e) {
+        alert("Error al agregar ejercicio a la sesión");
+      }
+    }
+  };
+
+  const filteredPickerExercises = useMemo(() => {
+    let list = searchExercises(pickerSearch);
+    if (pickerCategory) {
+      list = list.filter(e => e.category === pickerCategory);
+    }
+    return list;
+  }, [pickerSearch, pickerCategory]);
+
   // Group by week for list view
   const groupedSessions = useMemo(() => {
     return sessions.reduce((acc, session) => {
@@ -188,7 +365,16 @@ export default function HistoryPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            onClick={() => handleOpenManualModal(selectedCalendarDay || undefined)}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-lime-400 hover:bg-lime-300 text-zinc-950 rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-md shadow-lime-400/20 active:scale-95"
+            title="Registrar sesión pasada manualmente"
+          >
+            <Plus className="w-3.5 h-3.5 stroke-[3]" />
+            Registrar Sesión
+          </button>
+
           {/* View Mode Switcher */}
           <div className="flex bg-zinc-900 border border-zinc-800 rounded-xl p-1">
             <button
@@ -364,11 +550,29 @@ export default function HistoryPage() {
               </div>
 
               {selectedDaySessions.length === 0 ? (
-                <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 text-center text-zinc-500 font-mono text-xs">
-                  No hay entrenamientos registrados en esta fecha.
+                <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 text-center text-zinc-500 font-mono text-xs flex flex-col items-center gap-3">
+                  <p>No hay entrenamientos registrados en esta fecha.</p>
+                  <button
+                    onClick={() => handleOpenManualModal(selectedCalendarDay)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-lime-400 hover:bg-lime-300 text-zinc-950 font-black rounded-xl text-xs uppercase tracking-wider transition-all shadow-md shadow-lime-400/10 active:scale-95"
+                  >
+                    <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                    Registrar entreno en esta fecha
+                  </button>
                 </div>
               ) : (
-                selectedDaySessions.map((session: any) => renderSessionCard(session, expandedSessionId, setExpandedSessionId, handleEditSetClick, handleDeleteExercise, handleDeleteSession))
+                selectedDaySessions.map((session: any) =>
+                  renderSessionCard(
+                    session,
+                    expandedSessionId,
+                    setExpandedSessionId,
+                    handleEditSetClick,
+                    handleDeleteExercise,
+                    handleDeleteSession,
+                    handleAddSetToExercise,
+                    handleOpenAddExerciseToExisting
+                  )
+                )
               )}
             </div>
           )}
@@ -384,7 +588,18 @@ export default function HistoryPage() {
                 {group}
               </h2>
               <div className="space-y-3">
-                {groupSessions.map((session: any) => renderSessionCard(session, expandedSessionId, setExpandedSessionId, handleEditSetClick, handleDeleteExercise, handleDeleteSession))}
+                {groupSessions.map((session: any) =>
+                  renderSessionCard(
+                    session,
+                    expandedSessionId,
+                    setExpandedSessionId,
+                    handleEditSetClick,
+                    handleDeleteExercise,
+                    handleDeleteSession,
+                    handleAddSetToExercise,
+                    handleOpenAddExerciseToExisting
+                  )
+                )}
               </div>
             </div>
           ))}
@@ -500,6 +715,320 @@ export default function HistoryPage() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Manual Session Modal */}
+      <AnimatePresence>
+        {isManualModalOpen && (
+          <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-end md:items-center justify-center p-2 sm:p-4 overflow-y-auto">
+            <motion.div
+              initial={{ opacity: 0, y: 40 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 40 }}
+              className="bg-zinc-900 border border-zinc-800 w-full max-w-lg rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl max-h-[90vh] flex flex-col"
+            >
+              {/* Modal Header */}
+              <div className="flex items-center justify-between border-b border-zinc-800 pb-3 shrink-0">
+                <div>
+                  <h3 className="font-black text-white uppercase text-base flex items-center gap-2">
+                    <CalendarIcon className="w-4 h-4 text-lime-400" />
+                    Registrar Sesión Pasada
+                  </h3>
+                  <p className="text-xs text-zinc-500 font-mono mt-0.5">
+                    Agrega los entrenamientos anteriores que faltan en tu historial
+                  </p>
+                </div>
+                <button
+                  onClick={() => setIsManualModalOpen(false)}
+                  className="p-1 text-zinc-500 hover:text-white"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Scrollable Form Content */}
+              <div className="space-y-4 overflow-y-auto flex-1 pr-1">
+                {/* Date & Duration */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest block mb-1">
+                      Fecha del Entrenamiento
+                    </label>
+                    <input
+                      type="date"
+                      value={manualDate}
+                      onChange={(e) => setManualDate(e.target.value)}
+                      className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2 text-white font-mono text-sm focus:outline-none focus:border-lime-400"
+                    />
+                    <div className="flex gap-1.5 mt-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setManualDate('2026-10-19')}
+                        className={`text-[10px] font-mono px-2 py-0.5 rounded border transition-colors ${
+                          manualDate === '2026-10-19'
+                            ? 'bg-lime-400 text-zinc-950 font-bold border-lime-400'
+                            : 'bg-zinc-800 hover:bg-zinc-700 text-lime-400 border-lime-400/20'
+                        }`}
+                      >
+                        Lunes 19 Oct
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setManualDate('2026-10-21')}
+                        className={`text-[10px] font-mono px-2 py-0.5 rounded border transition-colors ${
+                          manualDate === '2026-10-21'
+                            ? 'bg-lime-400 text-zinc-950 font-bold border-lime-400'
+                            : 'bg-zinc-800 hover:bg-zinc-700 text-lime-400 border-lime-400/20'
+                        }`}
+                      >
+                        Miércoles 21 Oct
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest block mb-1">
+                      Duración estimada (minutos)
+                    </label>
+                    <div className="flex items-center gap-1 bg-zinc-800 border border-zinc-700 rounded-xl p-1">
+                      <button
+                        type="button"
+                        onClick={() => setManualDuration(d => Math.max(10, d - 10))}
+                        className="w-8 h-8 rounded-lg bg-zinc-700 text-white font-bold"
+                      >
+                        -
+                      </button>
+                      <input
+                        type="number"
+                        value={manualDuration}
+                        onChange={(e) => setManualDuration(Math.max(1, parseInt(e.target.value) || 0))}
+                        className="w-full text-center bg-transparent font-mono text-base font-bold text-lime-400 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setManualDuration(d => d + 10)}
+                        className="w-8 h-8 rounded-lg bg-zinc-700 text-white font-bold"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Exercises Section */}
+                <div className="pt-2">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-black text-zinc-300 uppercase tracking-wider">
+                      Ejercicios Realizados ({manualExercises.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPickerContext({ mode: 'manual' });
+                        setIsPickerOpen(true);
+                      }}
+                      className="text-xs font-bold text-lime-400 hover:text-lime-300 flex items-center gap-1 bg-lime-400/10 border border-lime-400/30 px-2.5 py-1 rounded-lg transition-colors active:scale-95"
+                    >
+                      <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                      Agregar Ejercicio
+                    </button>
+                  </div>
+
+                  {manualExercises.length === 0 ? (
+                    <div
+                      onClick={() => {
+                        setPickerContext({ mode: 'manual' });
+                        setIsPickerOpen(true);
+                      }}
+                      className="border border-dashed border-zinc-800 hover:border-lime-400/40 rounded-2xl p-6 text-center cursor-pointer transition-colors bg-zinc-950/40"
+                    >
+                      <Dumbbell className="w-8 h-8 text-zinc-600 mx-auto mb-2" />
+                      <p className="text-xs font-bold text-zinc-400">No has agregado ejercicios todavía</p>
+                      <p className="text-[11px] text-zinc-600 mt-1">Toca aquí para seleccionar de la biblioteca</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {manualExercises.map((ex) => (
+                        <div key={ex.tempId} className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3.5 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-black text-white uppercase">{ex.exerciseName}</span>
+                              <span className="text-[10px] font-mono text-lime-400 bg-lime-400/10 px-1.5 py-0.5 rounded">
+                                {ex.category}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteManualExercise(ex.tempId)}
+                              className="text-zinc-500 hover:text-red-400 p-1 transition-colors"
+                              title="Eliminar ejercicio"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          {/* Sets list */}
+                          <div className="space-y-1.5">
+                            {ex.sets.map((set, sIdx) => (
+                              <div key={sIdx} className="flex items-center gap-2 bg-zinc-900 px-2.5 py-1.5 rounded-xl text-xs font-mono">
+                                <span className="text-zinc-500 text-[11px] w-6">#{sIdx + 1}</span>
+                                <div className="flex items-center gap-1 flex-1">
+                                  <input
+                                    type="number"
+                                    value={set.reps}
+                                    onChange={(e) => handleUpdateManualSet(ex.tempId, sIdx, 'reps', Math.max(0, parseInt(e.target.value) || 0))}
+                                    className="w-12 bg-zinc-800 text-center rounded px-1 py-0.5 text-white font-bold"
+                                  />
+                                  <span className="text-zinc-500 text-[11px]">reps</span>
+                                </div>
+                                <span className="text-zinc-600">×</span>
+                                <div className="flex items-center gap-1 flex-1">
+                                  <input
+                                    type="number"
+                                    step="0.5"
+                                    value={set.weight_kg}
+                                    onChange={(e) => handleUpdateManualSet(ex.tempId, sIdx, 'weight_kg', Math.max(0, parseFloat(e.target.value) || 0))}
+                                    className="w-14 bg-zinc-800 text-center rounded px-1 py-0.5 text-lime-400 font-bold"
+                                  />
+                                  <span className="text-zinc-500 text-[11px]">kg</span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteManualSet(ex.tempId, sIdx)}
+                                  className="text-zinc-600 hover:text-red-400 p-1"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleAddSetToManual(ex.tempId)}
+                            className="text-[11px] font-bold text-zinc-400 hover:text-lime-400 flex items-center gap-1 pt-1 transition-colors"
+                          >
+                            <Plus className="w-3.5 h-3.5" /> Agregar Serie
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Modal Footer */}
+              <div className="flex gap-2 pt-2 border-t border-zinc-800 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsManualModalOpen(false)}
+                  className="flex-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-bold py-3.5 rounded-xl uppercase text-xs transition-colors"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveManualSession}
+                  disabled={isSavingManual || manualExercises.length === 0}
+                  className="flex-1 bg-lime-400 hover:bg-lime-300 disabled:opacity-50 text-zinc-950 font-black py-3.5 rounded-xl uppercase text-xs shadow-md shadow-lime-400/20 flex items-center justify-center gap-1.5 transition-all"
+                >
+                  <Check className="w-4 h-4 stroke-[3]" />
+                  {isSavingManual ? 'Guardando...' : 'Guardar en Historial'}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Exercise Picker Modal */}
+      <AnimatePresence>
+        {isPickerOpen && (
+          <div className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-end md:items-center justify-center p-2 sm:p-4 overflow-y-auto">
+            <motion.div
+              initial={{ opacity: 0, y: 40 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 40 }}
+              className="bg-zinc-900 border border-zinc-800 w-full max-w-md rounded-3xl p-5 space-y-4 shadow-2xl max-h-[85vh] flex flex-col"
+            >
+              <div className="flex items-center justify-between border-b border-zinc-800 pb-3 shrink-0">
+                <div>
+                  <h3 className="font-black text-white uppercase text-base">
+                    Seleccionar Ejercicio
+                  </h3>
+                  <p className="text-xs text-zinc-500 font-mono mt-0.5">
+                    {pickerContext?.mode === 'existing' ? 'Agregar a la sesión seleccionada' : 'Agregar a la nueva sesión manual'}
+                  </p>
+                </div>
+                <button
+                  onClick={() => setIsPickerOpen(false)}
+                  className="p-1 text-zinc-500 hover:text-white"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Search Bar */}
+              <div className="relative shrink-0">
+                <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Buscar ejercicio..."
+                  value={pickerSearch}
+                  onChange={(e) => setPickerSearch(e.target.value)}
+                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl pl-9 pr-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-lime-400"
+                />
+              </div>
+
+              {/* Muscle Group Pills */}
+              <div className="flex gap-1.5 overflow-x-auto pb-1 shrink-0 no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => setPickerCategory(null)}
+                  className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-lg shrink-0 transition-all ${
+                    pickerCategory === null
+                      ? 'bg-lime-400 text-zinc-950 font-black'
+                      : 'bg-zinc-800 text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Todos
+                </button>
+                {ALL_MUSCLE_GROUPS.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setPickerCategory(cat === pickerCategory ? null : cat)}
+                    className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-lg shrink-0 transition-all ${
+                      pickerCategory === cat
+                        ? 'bg-lime-400 text-zinc-950 font-black'
+                        : 'bg-zinc-800 text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+
+              {/* Exercise List */}
+              <div className="space-y-1.5 overflow-y-auto flex-1 pr-1">
+                {filteredPickerExercises.slice(0, 60).map((ex) => (
+                  <button
+                    key={ex.id}
+                    type="button"
+                    onClick={() => handleSelectPickerExercise(ex)}
+                    className="w-full bg-zinc-950 hover:bg-zinc-800/80 border border-zinc-800/80 hover:border-lime-400/40 rounded-xl p-3 flex items-center justify-between text-left transition-all active:scale-[0.98]"
+                  >
+                    <div>
+                      <p className="text-xs font-bold text-white uppercase">{ex.name}</p>
+                      <p className="text-[10px] font-mono text-zinc-500 mt-0.5">{ex.category}</p>
+                    </div>
+                    <span className="text-xs text-lime-400 font-bold bg-lime-400/10 w-6 h-6 rounded-lg flex items-center justify-center">+</span>
+                  </button>
+                ))}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -513,7 +1042,9 @@ function renderSessionCard(
   setExpandedId: (id: string | null) => void,
   onEditSet?: (setId: string, reps: number, weightKg: number, restSecs: number | null, exerciseName: string) => void,
   onDeleteExercise?: (exerciseId: string, exerciseName: string) => void,
-  onDeleteSession?: (sessionId: string, dateStr: string) => void
+  onDeleteSession?: (sessionId: string, dateStr: string) => void,
+  onAddSetToExercise?: (sessionExerciseId: string, currentSetsCount: number, defaultReps: number, defaultWeightKg: number) => void,
+  onAddExerciseToSession?: (sessionId: string) => void
 ) {
   const rawDate = session.started_at || session.created_at;
   const date = rawDate ? new Date(rawDate) : new Date();
@@ -674,10 +1205,45 @@ function renderSessionCard(
                         )}
                       </div>
                     ))}
+
+                    {onAddSetToExercise && ex.id && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const lastSet = sets[sets.length - 1];
+                          onAddSetToExercise(
+                            ex.id,
+                            sets.length,
+                            lastSet?.reps ?? 10,
+                            lastSet?.weight_kg ?? 20
+                          );
+                        }}
+                        className="text-[11px] font-mono text-zinc-400 hover:text-lime-400 bg-zinc-900/60 hover:bg-lime-400/10 border border-dashed border-zinc-700/80 hover:border-lime-400/40 px-2 py-2 rounded flex items-center justify-center gap-1 transition-all active:scale-95"
+                        title="Agregar nueva serie a este ejercicio"
+                      >
+                        <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                        <span>Serie</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               );
             })}
+
+            {onAddExerciseToSession && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onAddExerciseToSession(session.id);
+                }}
+                className="w-full py-2.5 bg-zinc-950/60 hover:bg-zinc-800/80 border border-dashed border-zinc-700/80 hover:border-lime-400/50 rounded-xl text-xs font-bold text-zinc-400 hover:text-lime-400 flex items-center justify-center gap-1.5 transition-all"
+              >
+                <Plus className="w-4 h-4 stroke-[2.5]" />
+                Agregar Ejercicio a esta sesión
+              </button>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
