@@ -79,6 +79,8 @@ export interface ActiveSet {
   setNumber: number;
   reps: number;
   weight_kg: number;
+  duration_secs?: number | null;
+  notes?: string | null;
   rest_secs: number | null;
   completed: boolean;
 }

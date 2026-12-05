@@ -53,12 +53,41 @@ export default function HistoryPage() {
   });
 
   // Edit Set State
-  const [editingSet, setEditingSet] = useState<{ id: string, reps: number, weightKg: number, restSecs: number | null, exerciseName: string } | null>(null);
+  const [editingSet, setEditingSet] = useState<{
+    id: string;
+    reps: number;
+    weightKg: number;
+    durationMins?: number | null;
+    notes?: string | null;
+    isCardio?: boolean;
+    restSecs: number | null;
+    exerciseName: string;
+  } | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   const unit = (localStorage.getItem('fit-tracker-unit') as 'kg' | 'lb') || 'kg';
 
-  const handleEditSetClick = (setId: string, reps: number, weightKg: number, restSecs: number | null, exerciseName: string) => {
-    setEditingSet({ id: setId, reps, weightKg: unit === 'lb' ? parseFloat((weightKg * 2.20462).toFixed(2)) : weightKg, restSecs, exerciseName });
+  const handleEditSetClick = (
+    setId: string,
+    reps: number | null,
+    weightKg: number | null,
+    restSecs: number | null,
+    exerciseName: string,
+    durationSecs?: number | null,
+    notes?: string | null,
+    category?: string
+  ) => {
+    const isCardio = category === 'Cardio' || (durationSecs != null && reps == null && weightKg == null);
+    const w = weightKg ?? 0;
+    setEditingSet({
+      id: setId,
+      reps: reps ?? 0,
+      weightKg: unit === 'lb' ? parseFloat((w * 2.20462).toFixed(2)) : w,
+      durationMins: durationSecs != null ? Math.max(1, Math.round(durationSecs / 60)) : 20,
+      notes: notes ?? '',
+      isCardio,
+      restSecs,
+      exerciseName,
+    });
   };
 
   const handleSaveSetEdit = async () => {
@@ -66,12 +95,22 @@ export default function HistoryPage() {
     try {
       setIsSavingEdit(true);
       const { updateExerciseSet } = await import('../services/workout.service');
-      const finalWeightKg = unit === 'lb' ? parseFloat((editingSet.weightKg * 0.45359237).toFixed(2)) : editingSet.weightKg;
-      await updateExerciseSet(editingSet.id, {
-        reps: editingSet.reps,
-        weight_kg: finalWeightKg,
-        rest_secs: editingSet.restSecs
-      });
+      if (editingSet.isCardio) {
+        await updateExerciseSet(editingSet.id, {
+          reps: null,
+          weight_kg: null,
+          duration_secs: Math.max(1, editingSet.durationMins ?? 1) * 60,
+          notes: editingSet.notes?.trim() || null,
+          rest_secs: editingSet.restSecs,
+        });
+      } else {
+        const finalWeightKg = unit === 'lb' ? parseFloat((editingSet.weightKg * 0.45359237).toFixed(2)) : editingSet.weightKg;
+        await updateExerciseSet(editingSet.id, {
+          reps: editingSet.reps,
+          weight_kg: finalWeightKg,
+          rest_secs: editingSet.restSecs,
+        });
+      }
       await refetch();
       setEditingSet(null);
     } catch (e) {
@@ -131,7 +170,7 @@ export default function HistoryPage() {
     exerciseId: string;
     exerciseName: string;
     category: string;
-    sets: { reps: number; weight_kg: number }[];
+    sets: { reps: number; weight_kg: number; duration_secs?: number | null; notes?: string | null }[];
   }[]>([]);
   const [isSavingManual, setIsSavingManual] = useState(false);
 
@@ -151,6 +190,7 @@ export default function HistoryPage() {
   };
 
   const handleAddExerciseToManual = (ex: ExerciseInfo) => {
+    const isCardio = ex.category === 'Cardio';
     setManualExercises(prev => [
       ...prev,
       {
@@ -158,11 +198,13 @@ export default function HistoryPage() {
         exerciseId: ex.id,
         exerciseName: ex.name,
         category: ex.category,
-        sets: [
-          { reps: 10, weight_kg: 20 },
-          { reps: 10, weight_kg: 20 },
-          { reps: 10, weight_kg: 20 },
-        ],
+        sets: isCardio
+          ? [{ reps: 0, weight_kg: 0, duration_secs: 20 * 60, notes: '' }]
+          : [
+              { reps: 10, weight_kg: 20 },
+              { reps: 10, weight_kg: 20 },
+              { reps: 10, weight_kg: 20 },
+            ],
       },
     ]);
     setIsPickerOpen(false);
@@ -174,18 +216,26 @@ export default function HistoryPage() {
       prev.map(ex => {
         if (ex.tempId !== tempId) return ex;
         const lastSet = ex.sets[ex.sets.length - 1];
+        const isCardio = ex.category === 'Cardio';
         return {
           ...ex,
           sets: [
             ...ex.sets,
-            { reps: lastSet?.reps ?? 10, weight_kg: lastSet?.weight_kg ?? 20 },
+            isCardio
+              ? { reps: 0, weight_kg: 0, duration_secs: lastSet?.duration_secs ?? 20 * 60, notes: '' }
+              : { reps: lastSet?.reps ?? 10, weight_kg: lastSet?.weight_kg ?? 20 },
           ],
         };
       })
     );
   };
 
-  const handleUpdateManualSet = (tempId: string, setIdx: number, field: 'reps' | 'weight_kg', val: number) => {
+  const handleUpdateManualSet = (
+    tempId: string,
+    setIdx: number,
+    field: 'reps' | 'weight_kg' | 'duration_secs' | 'notes',
+    val: number | string
+  ) => {
     setManualExercises(prev =>
       prev.map(ex => {
         if (ex.tempId !== tempId) return ex;
@@ -237,10 +287,27 @@ export default function HistoryPage() {
   };
 
   // Handlers for existing sessions in history
-  const handleAddSetToExercise = async (sessionExerciseId: string, currentSetsCount: number, defaultReps: number, defaultWeightKg: number) => {
+  const handleAddSetToExercise = async (
+    sessionExerciseId: string,
+    currentSetsCount: number,
+    defaultReps: number,
+    defaultWeightKg: number,
+    category?: string,
+    defaultDurationSecs?: number | null
+  ) => {
     if (!user) return;
     try {
-      await addSetToExistingExercise(sessionExerciseId, user.id, currentSetsCount + 1, defaultReps, defaultWeightKg);
+      const isCardio = category === 'Cardio';
+      await addSetToExistingExercise(
+        sessionExerciseId,
+        user.id,
+        currentSetsCount + 1,
+        isCardio ? null : defaultReps,
+        isCardio ? null : defaultWeightKg,
+        isCardio
+          ? { duration_secs: defaultDurationSecs ?? 20 * 60, rest_secs: null }
+          : undefined
+      );
       await refetch();
     } catch (e) {
       alert("Error al agregar serie");
@@ -268,8 +335,16 @@ export default function HistoryPage() {
           ex.category,
           orderIdx
         );
-        // Add 1 default set
-        await addSetToExistingExercise(dbEx.id, user.id, 1, 10, 20);
+        // Add 1 default set/block
+        const isCardio = ex.category === 'Cardio';
+        await addSetToExistingExercise(
+          dbEx.id,
+          user.id,
+          1,
+          isCardio ? null : 10,
+          isCardio ? null : 20,
+          isCardio ? { duration_secs: 20 * 60, rest_secs: null } : undefined
+        );
         await refetch();
         setIsPickerOpen(false);
         setPickerSearch('');
@@ -619,7 +694,7 @@ export default function HistoryPage() {
               <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                 <div>
                   <h3 className="font-black text-white uppercase text-base">
-                    Editar Serie
+                    {editingSet.isCardio ? 'Editar Cardio' : 'Editar Serie'}
                   </h3>
                   <p className="text-xs text-zinc-500 font-mono mt-0.5">
                     {editingSet.exerciseName}
@@ -633,60 +708,102 @@ export default function HistoryPage() {
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-1">
-                    Reps
-                  </label>
-                  <div className="flex items-center gap-1 bg-zinc-800 rounded-xl p-1">
-                    <button
-                      onClick={() => setEditingSet(prev => prev ? { ...prev, reps: Math.max(0, prev.reps - 1) } : null)}
-                      className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold"
-                    >
-                      −
-                    </button>
+              {editingSet.isCardio ? (
+                <div className="space-y-3">
+                  <div>
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-1">
+                      Duración (Minutos)
+                    </label>
+                    <div className="flex items-center gap-1 bg-zinc-800 rounded-xl p-1">
+                      <button
+                        onClick={() => setEditingSet(prev => prev ? { ...prev, durationMins: Math.max(1, (prev.durationMins ?? 20) - 1) } : null)}
+                        className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold"
+                      >
+                        −
+                      </button>
+                      <input
+                        type="number"
+                        value={editingSet.durationMins ?? 20}
+                        onChange={(e) => setEditingSet(prev => prev ? { ...prev, durationMins: Math.max(1, parseInt(e.target.value) || 1) } : null)}
+                        className="w-full text-center bg-transparent font-mono text-xl font-bold text-lime-400 focus:outline-none"
+                      />
+                      <button
+                        onClick={() => setEditingSet(prev => prev ? { ...prev, durationMins: (prev.durationMins ?? 20) + 1 } : null)}
+                        className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-1">
+                      Distancia / Nivel / Nota (opcional)
+                    </label>
                     <input
-                      type="number"
-                      value={editingSet.reps}
-                      onChange={(e) => setEditingSet(prev => prev ? { ...prev, reps: Math.max(0, parseInt(e.target.value) || 0) } : null)}
-                      className="w-full text-center bg-transparent font-mono text-xl font-bold text-lime-400 focus:outline-none"
+                      type="text"
+                      value={editingSet.notes ?? ''}
+                      onChange={(e) => setEditingSet(prev => prev ? { ...prev, notes: e.target.value } : null)}
+                      placeholder="Ej: 3.5 km · Nivel 8"
+                      className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-lime-400"
                     />
-                    <button
-                      onClick={() => setEditingSet(prev => prev ? { ...prev, reps: prev.reps + 1 } : null)}
-                      className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold"
-                    >
-                      +
-                    </button>
                   </div>
                 </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-1">
+                      Reps
+                    </label>
+                    <div className="flex items-center gap-1 bg-zinc-800 rounded-xl p-1">
+                      <button
+                        onClick={() => setEditingSet(prev => prev ? { ...prev, reps: Math.max(0, prev.reps - 1) } : null)}
+                        className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold"
+                      >
+                        −
+                      </button>
+                      <input
+                        type="number"
+                        value={editingSet.reps}
+                        onChange={(e) => setEditingSet(prev => prev ? { ...prev, reps: Math.max(0, parseInt(e.target.value) || 0) } : null)}
+                        className="w-full text-center bg-transparent font-mono text-xl font-bold text-lime-400 focus:outline-none"
+                      />
+                      <button
+                        onClick={() => setEditingSet(prev => prev ? { ...prev, reps: prev.reps + 1 } : null)}
+                        className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
 
-                <div>
-                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-1">
-                    Peso ({unit.toUpperCase()})
-                  </label>
-                  <div className="flex items-center gap-1 bg-zinc-800 rounded-xl p-1">
-                    <button
-                      onClick={() => setEditingSet(prev => prev ? { ...prev, weightKg: Math.max(0, parseFloat((prev.weightKg - 2.5).toFixed(2))) } : null)}
-                      className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold"
-                    >
-                      −
-                    </button>
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={editingSet.weightKg}
-                      onChange={(e) => setEditingSet(prev => prev ? { ...prev, weightKg: Math.max(0, parseFloat(e.target.value) || 0) } : null)}
-                      className="w-full text-center bg-transparent font-mono text-xl font-bold text-lime-400 focus:outline-none"
-                    />
-                    <button
-                      onClick={() => setEditingSet(prev => prev ? { ...prev, weightKg: parseFloat((prev.weightKg + 2.5).toFixed(2)) } : null)}
-                      className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold"
-                    >
-                      +
-                    </button>
+                  <div>
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-1">
+                      Peso ({unit.toUpperCase()})
+                    </label>
+                    <div className="flex items-center gap-1 bg-zinc-800 rounded-xl p-1">
+                      <button
+                        onClick={() => setEditingSet(prev => prev ? { ...prev, weightKg: Math.max(0, parseFloat((prev.weightKg - 2.5).toFixed(2))) } : null)}
+                        className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold"
+                      >
+                        −
+                      </button>
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={editingSet.weightKg}
+                        onChange={(e) => setEditingSet(prev => prev ? { ...prev, weightKg: Math.max(0, parseFloat(e.target.value) || 0) } : null)}
+                        className="w-full text-center bg-transparent font-mono text-xl font-bold text-lime-400 focus:outline-none"
+                      />
+                      <button
+                        onClick={() => setEditingSet(prev => prev ? { ...prev, weightKg: parseFloat((prev.weightKg + 2.5).toFixed(2)) } : null)}
+                        className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold"
+                      >
+                        +
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               <div className="flex gap-2 pt-2">
                 <button
@@ -871,26 +988,57 @@ export default function HistoryPage() {
                             {ex.sets.map((set, sIdx) => (
                               <div key={sIdx} className="flex items-center gap-2 bg-zinc-900 px-2.5 py-1.5 rounded-xl text-xs font-mono">
                                 <span className="text-zinc-500 text-[11px] w-6">#{sIdx + 1}</span>
-                                <div className="flex items-center gap-1 flex-1">
-                                  <input
-                                    type="number"
-                                    value={set.reps}
-                                    onChange={(e) => handleUpdateManualSet(ex.tempId, sIdx, 'reps', Math.max(0, parseInt(e.target.value) || 0))}
-                                    className="w-12 bg-zinc-800 text-center rounded px-1 py-0.5 text-white font-bold"
-                                  />
-                                  <span className="text-zinc-500 text-[11px]">reps</span>
-                                </div>
-                                <span className="text-zinc-600">×</span>
-                                <div className="flex items-center gap-1 flex-1">
-                                  <input
-                                    type="number"
-                                    step="0.5"
-                                    value={set.weight_kg}
-                                    onChange={(e) => handleUpdateManualSet(ex.tempId, sIdx, 'weight_kg', Math.max(0, parseFloat(e.target.value) || 0))}
-                                    className="w-14 bg-zinc-800 text-center rounded px-1 py-0.5 text-lime-400 font-bold"
-                                  />
-                                  <span className="text-zinc-500 text-[11px]">kg</span>
-                                </div>
+                                {ex.category === 'Cardio' ? (
+                                  <>
+                                    <div className="flex items-center gap-1">
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        value={Math.max(1, Math.round((set.duration_secs ?? 1200) / 60))}
+                                        onChange={(e) =>
+                                          handleUpdateManualSet(
+                                            ex.tempId,
+                                            sIdx,
+                                            'duration_secs',
+                                            Math.max(1, parseInt(e.target.value) || 1) * 60
+                                          )
+                                        }
+                                        className="w-14 bg-zinc-800 text-center rounded px-1 py-0.5 text-lime-400 font-bold"
+                                      />
+                                      <span className="text-zinc-500 text-[11px]">min</span>
+                                    </div>
+                                    <input
+                                      type="text"
+                                      value={set.notes ?? ''}
+                                      onChange={(e) => handleUpdateManualSet(ex.tempId, sIdx, 'notes', e.target.value)}
+                                      placeholder="Nota/km (opc.)"
+                                      className="flex-1 min-w-0 bg-zinc-800 rounded px-2 py-0.5 text-white text-[11px] placeholder-zinc-600 focus:outline-none"
+                                    />
+                                  </>
+                                ) : (
+                                  <>
+                                    <div className="flex items-center gap-1 flex-1">
+                                      <input
+                                        type="number"
+                                        value={set.reps}
+                                        onChange={(e) => handleUpdateManualSet(ex.tempId, sIdx, 'reps', Math.max(0, parseInt(e.target.value) || 0))}
+                                        className="w-12 bg-zinc-800 text-center rounded px-1 py-0.5 text-white font-bold"
+                                      />
+                                      <span className="text-zinc-500 text-[11px]">reps</span>
+                                    </div>
+                                    <span className="text-zinc-600">×</span>
+                                    <div className="flex items-center gap-1 flex-1">
+                                      <input
+                                        type="number"
+                                        step="0.5"
+                                        value={set.weight_kg}
+                                        onChange={(e) => handleUpdateManualSet(ex.tempId, sIdx, 'weight_kg', Math.max(0, parseFloat(e.target.value) || 0))}
+                                        className="w-14 bg-zinc-800 text-center rounded px-1 py-0.5 text-lime-400 font-bold"
+                                      />
+                                      <span className="text-zinc-500 text-[11px]">kg</span>
+                                    </div>
+                                  </>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteManualSet(ex.tempId, sIdx)}
@@ -907,7 +1055,7 @@ export default function HistoryPage() {
                             onClick={() => handleAddSetToManual(ex.tempId)}
                             className="text-[11px] font-bold text-zinc-400 hover:text-lime-400 flex items-center gap-1 pt-1 transition-colors"
                           >
-                            <Plus className="w-3.5 h-3.5" /> Agregar Serie
+                            <Plus className="w-3.5 h-3.5" /> {ex.category === 'Cardio' ? 'Agregar Bloque' : 'Agregar Serie'}
                           </button>
                         </div>
                       ))}
@@ -1040,10 +1188,26 @@ function renderSessionCard(
   session: any,
   expandedId: string | null,
   setExpandedId: (id: string | null) => void,
-  onEditSet?: (setId: string, reps: number, weightKg: number, restSecs: number | null, exerciseName: string) => void,
+  onEditSet?: (
+    setId: string,
+    reps: number | null,
+    weightKg: number | null,
+    restSecs: number | null,
+    exerciseName: string,
+    durationSecs?: number | null,
+    notes?: string | null,
+    category?: string
+  ) => void,
   onDeleteExercise?: (exerciseId: string, exerciseName: string) => void,
   onDeleteSession?: (sessionId: string, dateStr: string) => void,
-  onAddSetToExercise?: (sessionExerciseId: string, currentSetsCount: number, defaultReps: number, defaultWeightKg: number) => void,
+  onAddSetToExercise?: (
+    sessionExerciseId: string,
+    currentSetsCount: number,
+    defaultReps: number,
+    defaultWeightKg: number,
+    category?: string,
+    defaultDurationSecs?: number | null
+  ) => void,
   onAddExerciseToSession?: (sessionId: string) => void
 ) {
   const rawDate = session.started_at || session.created_at;
@@ -1183,28 +1347,44 @@ function renderSessionCard(
                     </div>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                    {sets.map((s: any, sIdx: number) => (
-                      <div 
-                        key={sIdx}
-                        onClick={() => {
-                          if (onEditSet && s.id) {
-                            onEditSet(s.id, s.reps, s.weight_kg, s.rest_secs, ex.exercise_name);
-                          }
-                        }}
-                        className={`text-[11px] font-mono text-zinc-400 bg-zinc-900 px-2 py-1.5 rounded flex items-center justify-between ${onEditSet && s.id ? 'cursor-pointer hover:bg-zinc-800 active:scale-95 transition-all' : ''}`}
-                      >
-                        <div>
-                          <span className="text-zinc-600 mr-1">#{s.set_number || sIdx + 1}</span>
-                          <span className="text-zinc-200 font-bold">{s.reps}r</span> × <span className="text-zinc-200 font-bold">{s.weight_kg}kg</span>
-                          {s.rest_secs != null && (
-                            <span className="text-cyan-400/80 text-[10px] block">⏱ {s.rest_secs}s</span>
+                    {sets.map((s: any, sIdx: number) => {
+                      const isCardioSet = ex.category === 'Cardio' || (s.duration_secs != null && s.reps == null && s.weight_kg == null);
+                      return (
+                        <div 
+                          key={sIdx}
+                          onClick={() => {
+                            if (onEditSet && s.id) {
+                              onEditSet(s.id, s.reps, s.weight_kg, s.rest_secs, ex.exercise_name, s.duration_secs, s.notes, ex.category);
+                            }
+                          }}
+                          className={`text-[11px] font-mono text-zinc-400 bg-zinc-900 px-2 py-1.5 rounded flex items-center justify-between ${onEditSet && s.id ? 'cursor-pointer hover:bg-zinc-800 active:scale-95 transition-all' : ''}`}
+                        >
+                          <div>
+                            <span className="text-zinc-600 mr-1">#{s.set_number || sIdx + 1}</span>
+                            {isCardioSet ? (
+                              <>
+                                <span className="text-zinc-200 font-bold">
+                                  {Math.max(1, Math.round((s.duration_secs ?? 0) / 60))} min
+                                </span>
+                                {s.notes && (
+                                  <span className="text-zinc-400 text-[10px] block truncate max-w-[110px]">{s.notes}</span>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <span className="text-zinc-200 font-bold">{s.reps}r</span> × <span className="text-zinc-200 font-bold">{s.weight_kg}kg</span>
+                              </>
+                            )}
+                            {s.rest_secs != null && (
+                              <span className="text-cyan-400/80 text-[10px] block">⏱ {s.rest_secs}s</span>
+                            )}
+                          </div>
+                          {onEditSet && s.id && (
+                            <Pencil className="w-3 h-3 text-zinc-600" />
                           )}
                         </div>
-                        {onEditSet && s.id && (
-                          <Pencil className="w-3 h-3 text-zinc-600" />
-                        )}
-                      </div>
-                    ))}
+                      );
+                    })}
 
                     {onAddSetToExercise && ex.id && (
                       <button
@@ -1216,14 +1396,16 @@ function renderSessionCard(
                             ex.id,
                             sets.length,
                             lastSet?.reps ?? 10,
-                            lastSet?.weight_kg ?? 20
+                            lastSet?.weight_kg ?? 20,
+                            ex.category,
+                            lastSet?.duration_secs ?? 20 * 60
                           );
                         }}
                         className="text-[11px] font-mono text-zinc-400 hover:text-lime-400 bg-zinc-900/60 hover:bg-lime-400/10 border border-dashed border-zinc-700/80 hover:border-lime-400/40 px-2 py-2 rounded flex items-center justify-center gap-1 transition-all active:scale-95"
-                        title="Agregar nueva serie a este ejercicio"
+                        title={ex.category === 'Cardio' ? 'Agregar nuevo bloque' : 'Agregar nueva serie a este ejercicio'}
                       >
                         <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                        <span>Serie</span>
+                        <span>{ex.category === 'Cardio' ? 'Bloque' : 'Serie'}</span>
                       </button>
                     )}
                   </div>

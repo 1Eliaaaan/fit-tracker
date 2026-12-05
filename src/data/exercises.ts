@@ -545,6 +545,13 @@ export const EXERCISE_LIBRARY: ExerciseInfo[] = [
         description: 'De pie sosteniendo una mancuerna o kettlebell frente al pecho. Baja en sentadilla profunda manteniendo el torso erguido y los codos entre las rodillas.',
         icon: '🦵',
     },
+    {
+        id: 'sentadilla-pendular',
+        name: 'Sentadilla Pendular',
+        category: 'Piernas',
+        description: 'En la máquina de sentadilla pendular, apoya la espalda en el respaldo y coloca los pies en la plataforma. Baja flexionando las rodillas de forma controlada y empuja siguiendo el arco de la máquina.',
+        icon: '🦵',
+    },
 
     // ═══════════════════════════════════════
     //  GLÚTEOS
@@ -600,6 +607,13 @@ export const EXERCISE_LIBRARY: ExerciseInfo[] = [
         name: 'Encogimiento Abdominal (Crunch)',
         category: 'Abdomen',
         description: 'Acuéstate boca arriba con las rodillas flexionadas. Sube los hombros del suelo contrayendo el abdomen. No tires del cuello. Baja controladamente.',
+        icon: '🧱',
+    },
+    {
+        id: 'crunch-abdominal-polea',
+        name: 'Crunch Abdominal en Polea',
+        category: 'Abdomen',
+        description: 'De rodillas frente a la polea alta con cuerda, sostén los extremos junto a la cabeza. Flexiona el torso hacia abajo contrayendo el abdomen sin tirar con los brazos y sube controladamente.',
         icon: '🧱',
     },
     {

@@ -41,6 +41,18 @@ Deno.serve(async (req: Request) => {
       ? exercisesList
           .map((ex: any) => {
             const sets = ex.exercise_sets ?? ex.sets ?? [];
+            const isCardio = ex.category === "Cardio";
+            if (isCardio) {
+              const totalMins = Math.max(
+                1,
+                Math.round(
+                  sets.reduce((sum: number, s: any) => sum + (s.duration_secs ?? 0), 0) / 60
+                )
+              );
+              const notes = sets.map((s: any) => s.notes).filter(Boolean).join(", ");
+              return `  • ${ex.exercise_name} (Cardio): ${totalMins} min${notes ? ` (${notes})` : ""}`;
+            }
+
             const totalVol = sets.reduce(
               (sum: number, s: any) => sum + (s.reps ?? 0) * (s.weight_kg ?? 0),
               0

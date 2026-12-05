@@ -16,9 +16,20 @@ interface WorkoutStore {
   finishCurrentExercise: () => void;
 
   // Gestión de series
-  completeSet: (reps: number, weight_kg: number) => void;
+  completeSet: (
+    reps: number,
+    weight_kg: number,
+    options?: { duration_secs?: number | null; notes?: string | null; skipRest?: boolean }
+  ) => void;
   finishRest: (rest_secs: number) => void;
-  editSet: (exerciseIndex: number, setIndex: number, reps: number, weight_kg: number, rest_secs?: number | null) => void;
+  editSet: (
+    exerciseIndex: number,
+    setIndex: number,
+    reps: number,
+    weight_kg: number,
+    rest_secs?: number | null,
+    options?: { duration_secs?: number | null; notes?: string | null }
+  ) => void;
   deleteSet: (exerciseIndex: number, setIndex: number) => void;
   deleteExercise: (exerciseIndex: number) => void;
 
@@ -97,7 +108,11 @@ export const useWorkoutStore = create<WorkoutStore>()(
         });
       },
 
-      completeSet: (reps: number, weight_kg: number) => {
+      completeSet: (
+        reps: number,
+        weight_kg: number,
+        options?: { duration_secs?: number | null; notes?: string | null; skipRest?: boolean }
+      ) => {
         set((state) => {
           if (!state.workout) return state;
           const { exercises, currentExerciseIndex, currentSetIndex } = state.workout;
@@ -108,6 +123,8 @@ export const useWorkoutStore = create<WorkoutStore>()(
             setNumber: currentSetIndex + 1,
             reps,
             weight_kg,
+            duration_secs: options?.duration_secs ?? null,
+            notes: options?.notes ?? null,
             rest_secs: null,
             completed: true,
           };
@@ -122,7 +139,8 @@ export const useWorkoutStore = create<WorkoutStore>()(
             workout: {
               ...state.workout,
               exercises: updatedExercises,
-              phase: 'resting',
+              currentSetIndex: options?.skipRest ? currentSetIndex + 1 : currentSetIndex,
+              phase: options?.skipRest ? 'exercise_done' : 'resting',
             },
           };
         });
@@ -155,7 +173,14 @@ export const useWorkoutStore = create<WorkoutStore>()(
         });
       },
 
-      editSet: (exerciseIndex: number, setIndex: number, reps: number, weight_kg: number, rest_secs?: number | null) => {
+      editSet: (
+        exerciseIndex: number,
+        setIndex: number,
+        reps: number,
+        weight_kg: number,
+        rest_secs?: number | null,
+        options?: { duration_secs?: number | null; notes?: string | null }
+      ) => {
         set((state) => {
           if (!state.workout) return state;
           const exercises = [...state.workout.exercises];
@@ -169,6 +194,8 @@ export const useWorkoutStore = create<WorkoutStore>()(
               reps,
               weight_kg,
               ...(rest_secs !== undefined ? { rest_secs } : {}),
+              ...(options?.duration_secs !== undefined ? { duration_secs: options.duration_secs } : {}),
+              ...(options?.notes !== undefined ? { notes: options.notes } : {}),
             };
           }
           exercises[exerciseIndex] = { ...exercise, sets: updatedSets };

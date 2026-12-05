@@ -90,6 +90,8 @@ export default function WorkoutActivePage() {
   // Set inputs for current set
   const [reps, setReps] = useState(10);
   const [weight, setWeight] = useState(0);
+  const [cardioMins, setCardioMins] = useState(20);
+  const [cardioNotes, setCardioNotes] = useState('');
   const [unit, setUnit] = useState<'kg' | 'lb'>(() => (localStorage.getItem('fit-tracker-unit') as 'kg' | 'lb') || 'kg');
 
   const handleToggleUnit = () => {
@@ -108,6 +110,8 @@ export default function WorkoutActivePage() {
   const [editingSetIndex, setEditingSetIndex] = useState<number | null>(null);
   const [editReps, setEditReps] = useState(10);
   const [editWeight, setEditWeight] = useState(0);
+  const [editDurationMins, setEditDurationMins] = useState(20);
+  const [editNotes, setEditNotes] = useState('');
   const [editRest, setEditRest] = useState<number | null>(null);
 
   // Modals state
@@ -128,11 +132,20 @@ export default function WorkoutActivePage() {
     return () => window.removeEventListener('popstate', handler);
   }, [navigate]);
 
-  // Pre-fill reps & weight from last completed set
+  // Pre-fill reps & weight (or cardio duration) from last completed set
   useEffect(() => {
     if (phase === 'executing_set') {
       const ex = getCurrentExercise();
-      if (ex && ex.sets.length > 0) {
+      if (ex?.category === 'Cardio') {
+        if (ex.sets.length > 0) {
+          const last = ex.sets[ex.sets.length - 1];
+          setCardioMins(Math.max(1, Math.round((last.duration_secs ?? 1200) / 60)));
+          setCardioNotes(last.notes ?? '');
+        } else {
+          setCardioMins(20);
+          setCardioNotes('');
+        }
+      } else if (ex && ex.sets.length > 0) {
         const last = ex.sets[ex.sets.length - 1];
         setReps(last.reps);
         setWeight(unit === 'lb' ? parseFloat((last.weight_kg * 2.20462).toFixed(2)) : last.weight_kg);
@@ -168,118 +181,168 @@ export default function WorkoutActivePage() {
     setEditingSetIndex(setIndex);
     setEditReps(s.reps);
     setEditWeight(unit === 'lb' ? parseFloat((s.weight_kg * 2.20462).toFixed(2)) : s.weight_kg);
+    setEditDurationMins(Math.max(1, Math.round((s.duration_secs ?? 1200) / 60)));
+    setEditNotes(s.notes ?? '');
     setEditRest(s.rest_secs);
   };
 
   const handleSaveEditedSet = () => {
     if (editingSetIndex !== null && editingExerciseIndex !== null) {
-      const finalWeightKg = unit === 'lb' ? parseFloat((editWeight * 0.45359237).toFixed(2)) : editWeight;
-      editSet(
-        editingExerciseIndex,
-        editingSetIndex,
-        editReps,
-        finalWeightKg,
-        editRest
-      );
+      const isCardioEdit = workout?.exercises[editingExerciseIndex]?.category === 'Cardio';
+      if (isCardioEdit) {
+        editSet(
+          editingExerciseIndex,
+          editingSetIndex,
+          0,
+          0,
+          editRest,
+          {
+            duration_secs: Math.max(1, editDurationMins) * 60,
+            notes: editNotes.trim() || null,
+          }
+        );
+      } else {
+        const finalWeightKg = unit === 'lb' ? parseFloat((editWeight * 0.45359237).toFixed(2)) : editWeight;
+        editSet(
+          editingExerciseIndex,
+          editingSetIndex,
+          editReps,
+          finalWeightKg,
+          editRest
+        );
+      }
       setEditingSetIndex(null);
       setEditingExerciseIndex(null);
     }
   };
 
-  const renderEditModal = () => (
-    <AnimatePresence>
-      {editingSetIndex !== null && editingExerciseIndex !== null && (
-        <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-end md:items-center justify-center p-4">
-          <motion.div
-            initial={{ opacity: 0, y: 40 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 40 }}
-            className="bg-zinc-900 border border-zinc-800 w-full max-w-md rounded-3xl p-6 space-y-5"
-          >
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-              <div>
-                <h3 className="font-black text-white uppercase text-base">
-                  Editar Serie #{editingSetIndex + 1}
-                </h3>
-                <p className="text-xs text-zinc-500 font-mono mt-0.5">
-                  {workout?.exercises[editingExerciseIndex]?.exerciseName}
-                </p>
-              </div>
-              <button
-                onClick={() => {
-                  setEditingSetIndex(null);
-                  setEditingExerciseIndex(null);
-                }}
-                className="p-1 text-zinc-500 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+  const renderEditModal = () => {
+    const isCardioEdit =
+      editingExerciseIndex !== null &&
+      workout?.exercises[editingExerciseIndex]?.category === 'Cardio';
 
-            <p className="text-[11px] text-amber-400/90 font-mono bg-amber-400/10 p-2.5 rounded-xl border border-amber-400/20">
-              Nota: Al editar una serie finalizada solo se corrigen valores registrados; el cronómetro permanece inactivo.
-            </p>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-1">
-                  Reps
-                </label>
-                <div className="flex items-center gap-1 bg-zinc-800 rounded-xl p-1">
-                  <button onClick={() => setEditReps((r) => Math.max(0, r - 1))} className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold">−</button>
-                  <input type="number" value={editReps} onChange={(e) => setEditReps(Math.max(0, parseInt(e.target.value) || 0))} className="w-full text-center bg-transparent font-mono text-xl font-bold text-lime-400 focus:outline-none" />
-                  <button onClick={() => setEditReps((r) => r + 1)} className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold">+</button>
+    return (
+      <AnimatePresence>
+        {editingSetIndex !== null && editingExerciseIndex !== null && (
+          <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-end md:items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0, y: 40 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 40 }}
+              className="bg-zinc-900 border border-zinc-800 w-full max-w-md rounded-3xl p-6 space-y-5"
+            >
+              <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <div>
+                  <h3 className="font-black text-white uppercase text-base">
+                    {isCardioEdit ? `Editar Bloque #${editingSetIndex + 1}` : `Editar Serie #${editingSetIndex + 1}`}
+                  </h3>
+                  <p className="text-xs text-zinc-500 font-mono mt-0.5">
+                    {workout?.exercises[editingExerciseIndex]?.exerciseName}
+                  </p>
                 </div>
-              </div>
-
-              <div>
-                <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-1">
-                  Peso ({unit.toUpperCase()})
-                </label>
-                <div className="flex items-center gap-1 bg-zinc-800 rounded-xl p-1">
-                  <button onClick={() => setEditWeight((w) => Math.max(0, parseFloat((w - 2.5).toFixed(2))))} className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold">−</button>
-                  <input type="number" step="0.5" value={editWeight} onChange={(e) => setEditWeight(Math.max(0, parseFloat(e.target.value) || 0))} className="w-full text-center bg-transparent font-mono text-xl font-bold text-lime-400 focus:outline-none" />
-                  <button onClick={() => setEditWeight((w) => parseFloat((w + 2.5).toFixed(2)))} className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold">+</button>
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-1">
-                Descanso tomado (segundos)
-              </label>
-              <div className="flex items-center gap-2">
-                <input type="number" value={editRest ?? 0} onChange={(e) => setEditRest(Math.max(0, parseInt(e.target.value) || 0))} className="flex-1 bg-zinc-800 border border-zinc-700 rounded-xl py-2.5 px-3 text-sm font-mono text-white focus:outline-none focus:border-lime-400" placeholder="Segundos" />
-                <button onClick={() => setEditRest((r) => Math.max(0, (r ?? 0) - 15))} className="px-3 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-xs font-mono">-15s</button>
-                <button onClick={() => setEditRest((r) => (r ?? 0) + 15)} className="px-3 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-xs font-mono">+15s</button>
-              </div>
-            </div>
-
-            <div className="flex gap-2 pt-2">
-              <button
-                onClick={() => {
-                  if (window.confirm("¿Seguro que deseas eliminar esta serie?")) {
-                    deleteSet(editingExerciseIndex, editingSetIndex);
+                <button
+                  onClick={() => {
                     setEditingSetIndex(null);
                     setEditingExerciseIndex(null);
-                  }
-                }}
-                className="bg-red-500/10 hover:bg-red-500/20 text-red-400 p-3.5 rounded-xl transition-colors" title="Eliminar serie"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-              <button onClick={() => { setEditingSetIndex(null); setEditingExerciseIndex(null); }} className="flex-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-bold py-3.5 rounded-xl uppercase text-xs">
-                Volver
-              </button>
-              <button onClick={handleSaveEditedSet} className="flex-1 bg-lime-400 hover:bg-lime-300 text-zinc-950 font-black py-3.5 rounded-xl uppercase text-xs shadow-md shadow-lime-400/20">
-                Guardar
-              </button>
-            </div>
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
-  );
+                  }}
+                  className="p-1 text-zinc-500 hover:text-white"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <p className="text-[11px] text-amber-400/90 font-mono bg-amber-400/10 p-2.5 rounded-xl border border-amber-400/20">
+                Nota: Al editar un registro finalizado solo se corrigen valores guardados; el cronómetro permanece inactivo.
+              </p>
+
+              {isCardioEdit ? (
+                <div className="space-y-3">
+                  <div>
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-1">
+                      Duración (Minutos)
+                    </label>
+                    <div className="flex items-center gap-1 bg-zinc-800 rounded-xl p-1">
+                      <button onClick={() => setEditDurationMins((m) => Math.max(1, m - 1))} className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold">−</button>
+                      <input type="number" value={editDurationMins} onChange={(e) => setEditDurationMins(Math.max(1, parseInt(e.target.value) || 1))} className="w-full text-center bg-transparent font-mono text-xl font-bold text-lime-400 focus:outline-none" />
+                      <button onClick={() => setEditDurationMins((m) => m + 1)} className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold">+</button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-1">
+                      Distancia / Nivel / Nota (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={editNotes}
+                      onChange={(e) => setEditNotes(e.target.value)}
+                      placeholder="Ej: 3 km · Nivel 8"
+                      className="w-full bg-zinc-800 border border-zinc-700 rounded-xl py-2.5 px-3 text-sm font-mono text-white focus:outline-none focus:border-lime-400"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-1">
+                      Reps
+                    </label>
+                    <div className="flex items-center gap-1 bg-zinc-800 rounded-xl p-1">
+                      <button onClick={() => setEditReps((r) => Math.max(0, r - 1))} className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold">−</button>
+                      <input type="number" value={editReps} onChange={(e) => setEditReps(Math.max(0, parseInt(e.target.value) || 0))} className="w-full text-center bg-transparent font-mono text-xl font-bold text-lime-400 focus:outline-none" />
+                      <button onClick={() => setEditReps((r) => r + 1)} className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold">+</button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-1">
+                      Peso ({unit.toUpperCase()})
+                    </label>
+                    <div className="flex items-center gap-1 bg-zinc-800 rounded-xl p-1">
+                      <button onClick={() => setEditWeight((w) => Math.max(0, parseFloat((w - 2.5).toFixed(2))))} className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold">−</button>
+                      <input type="number" step="0.5" value={editWeight} onChange={(e) => setEditWeight(Math.max(0, parseFloat(e.target.value) || 0))} className="w-full text-center bg-transparent font-mono text-xl font-bold text-lime-400 focus:outline-none" />
+                      <button onClick={() => setEditWeight((w) => parseFloat((w + 2.5).toFixed(2)))} className="w-9 h-9 rounded-lg bg-zinc-700 text-white font-bold">+</button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-1">
+                  Descanso tomado (segundos)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input type="number" value={editRest ?? 0} onChange={(e) => setEditRest(Math.max(0, parseInt(e.target.value) || 0))} className="flex-1 bg-zinc-800 border border-zinc-700 rounded-xl py-2.5 px-3 text-sm font-mono text-white focus:outline-none focus:border-lime-400" placeholder="Segundos" />
+                  <button onClick={() => setEditRest((r) => Math.max(0, (r ?? 0) - 15))} className="px-3 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-xs font-mono">-15s</button>
+                  <button onClick={() => setEditRest((r) => (r ?? 0) + 15)} className="px-3 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-xs font-mono">+15s</button>
+                </div>
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  onClick={() => {
+                    if (window.confirm("¿Seguro que deseas eliminar este registro?")) {
+                      deleteSet(editingExerciseIndex, editingSetIndex);
+                      setEditingSetIndex(null);
+                      setEditingExerciseIndex(null);
+                    }
+                  }}
+                  className="bg-red-500/10 hover:bg-red-500/20 text-red-400 p-3.5 rounded-xl transition-colors" title="Eliminar serie"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+                <button onClick={() => { setEditingSetIndex(null); setEditingExerciseIndex(null); }} className="flex-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-bold py-3.5 rounded-xl uppercase text-xs">
+                  Volver
+                </button>
+                <button onClick={handleSaveEditedSet} className="flex-1 bg-lime-400 hover:bg-lime-300 text-zinc-950 font-black py-3.5 rounded-xl uppercase text-xs shadow-md shadow-lime-400/20">
+                  Guardar
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    );
+  };
 
   const renderSessionHistoryModal = () => (
     <AnimatePresence>
@@ -342,10 +405,19 @@ export default function WorkoutActivePage() {
                           >
                             <div className="flex items-center gap-3">
                               <span className="w-6 h-6 rounded bg-zinc-700 text-lime-400 font-mono font-bold text-[10px] flex items-center justify-center">
-                                S{setIdx + 1}
+                                {ex.category === 'Cardio' ? `B${setIdx + 1}` : `S${setIdx + 1}`}
                               </span>
                               <div className="font-mono text-xs">
-                                <span className="text-white font-bold">{s.reps}</span> <span className="text-zinc-500">×</span> <span className="text-white font-bold">{s.weight_kg}kg</span>
+                                {ex.category === 'Cardio' ? (
+                                  <span className="text-white font-bold">
+                                    {Math.max(1, Math.round((s.duration_secs ?? 0) / 60))} min
+                                    {s.notes ? <span className="text-zinc-400 font-normal"> · {s.notes}</span> : null}
+                                  </span>
+                                ) : (
+                                  <>
+                                    <span className="text-white font-bold">{s.reps}</span> <span className="text-zinc-500">×</span> <span className="text-white font-bold">{s.weight_kg}kg</span>
+                                  </>
+                                )}
                               </div>
                             </div>
                             <Pencil className="w-3.5 h-3.5 text-zinc-500" />
@@ -588,6 +660,7 @@ export default function WorkoutActivePage() {
       );
     }
     const currentSetNum = activeEx.sets.length + 1;
+    const isCardio = activeEx.category === 'Cardio';
 
     return (
       <>
@@ -609,17 +682,17 @@ export default function WorkoutActivePage() {
               {activeEx.exerciseName}
             </h1>
 
-            {/* Set indicator */}
+            {/* Set / Block indicator */}
             <div className="flex items-center justify-center gap-2 mt-3">
               <span className="text-xs font-mono uppercase text-zinc-400 font-bold">
-                Serie actual:
+                {isCardio ? 'Bloque actual:' : 'Serie actual:'}
               </span>
               <span className="px-2.5 py-0.5 rounded-lg bg-lime-400 text-zinc-950 font-mono font-black text-sm">
                 #{currentSetNum}
               </span>
               {activeEx.sets.length > 0 && (
                 <span className="text-xs font-mono text-zinc-600">
-                  ({activeEx.sets.length} finiquitadas)
+                  ({activeEx.sets.length} {isCardio ? 'registrados' : 'finiquitadas'})
                 </span>
               )}
             </div>
@@ -637,104 +710,223 @@ export default function WorkoutActivePage() {
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {lastPerformance.exercise_sets.map((s: any, i: number) => (
-                    <div key={i} className={`flex items-center gap-1.5 text-xs font-mono px-2 py-1 rounded-lg border ${currentSetNum === s.set_number ? 'border-lime-400/50 bg-lime-400/10 text-lime-400' : 'border-zinc-800 bg-zinc-800/50 text-zinc-300'}`}>
-                      <span className="font-bold opacity-60">S{s.set_number}</span>
-                      <span>{s.reps}×{s.weight_kg}kg</span>
-                    </div>
-                  ))}
+                  {lastPerformance.exercise_sets.map((s: any, i: number) => {
+                    const isCardioPerf = isCardio || (s.duration_secs != null && s.reps == null && s.weight_kg == null);
+                    return (
+                      <div key={i} className={`flex items-center gap-1.5 text-xs font-mono px-2 py-1 rounded-lg border ${currentSetNum === s.set_number ? 'border-lime-400/50 bg-lime-400/10 text-lime-400' : 'border-zinc-800 bg-zinc-800/50 text-zinc-300'}`}>
+                        <span className="font-bold opacity-60">{isCardioPerf ? `B${s.set_number}` : `S${s.set_number}`}</span>
+                        <span>
+                          {isCardioPerf
+                            ? `${Math.max(1, Math.round((s.duration_secs ?? 0) / 60))}m${s.notes ? ` · ${s.notes}` : ''}`
+                            : `${s.reps}×${s.weight_kg}kg`}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
           </div>
 
-          {/* Controls: Reps & Weight */}
-          <div className="grid grid-cols-2 gap-3">
-            {/* Reps */}
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 flex flex-col items-center">
-              <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-3">
-                Repeticiones
-              </span>
-              <div className="flex items-center gap-2 w-full justify-between">
-                <button
-                  onClick={() => setReps((r) => Math.max(0, r - 1))}
-                  className="w-12 h-12 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-90 flex items-center justify-center font-bold text-xl text-zinc-200 transition-transform"
-                >
-                  −
-                </button>
-                <input
-                  type="number"
-                  value={reps}
-                  onChange={(e) => setReps(Math.max(0, parseInt(e.target.value) || 0))}
-                  className="w-16 bg-transparent text-center text-3xl font-mono font-black text-lime-400 focus:outline-none"
-                />
-                <button
-                  onClick={() => setReps((r) => r + 1)}
-                  className="w-12 h-12 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-90 flex items-center justify-center font-bold text-xl text-zinc-200 transition-transform"
-                >
-                  +
-                </button>
-              </div>
-            </div>
-
-            {/* Weight */}
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 flex flex-col items-center relative">
-              <div className="flex items-center justify-between w-full mb-3">
-                <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
-                  Peso
+          {/* Controls: Cardio vs Strength */}
+          {isCardio ? (
+            <div className="space-y-3">
+              {/* Duration Card */}
+              <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 flex flex-col items-center">
+                <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-3">
+                  Tiempo / Duración (Minutos)
                 </span>
-                <button
-                  onClick={handleToggleUnit}
-                  className="px-2 py-0.5 rounded-md bg-zinc-800 text-[10px] font-bold uppercase text-zinc-300 hover:text-lime-400 border border-zinc-700"
-                >
-                  {unit}
-                </button>
-              </div>
-              <div className="flex items-center gap-2 w-full justify-between">
-                <button
-                  onClick={() => setWeight((w) => Math.max(0, parseFloat((w - 2.5).toFixed(2))))}
-                  className="w-12 h-12 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-90 flex items-center justify-center font-bold text-xl text-zinc-200 transition-transform"
-                >
-                  −
-                </button>
-                <input
-                  type="number"
-                  step="0.5"
-                  value={weight}
-                  onChange={(e) => setWeight(Math.max(0, parseFloat(e.target.value) || 0))}
-                  className="w-16 bg-transparent text-center text-3xl font-mono font-black text-lime-400 focus:outline-none"
-                />
-                <button
-                  onClick={() => setWeight((w) => parseFloat((w + 2.5).toFixed(2)))}
-                  className="w-12 h-12 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-90 flex items-center justify-center font-bold text-xl text-zinc-200 transition-transform"
-                >
-                  +
-                </button>
-              </div>
-              <span className="text-[9px] text-zinc-600 font-mono mt-1">paso: ±2.5 {unit}</span>
-            </div>
-          </div>
+                <div className="flex items-center gap-3 w-full max-w-xs justify-between">
+                  <button
+                    onClick={() => setCardioMins((m) => Math.max(1, m - 5))}
+                    className="w-12 h-12 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-90 flex items-center justify-center font-bold text-base text-zinc-200 transition-transform font-mono"
+                  >
+                    −5
+                  </button>
+                  <button
+                    onClick={() => setCardioMins((m) => Math.max(1, m - 1))}
+                    className="w-10 h-12 rounded-xl bg-zinc-800/70 hover:bg-zinc-700 active:scale-90 flex items-center justify-center font-bold text-xl text-zinc-200 transition-transform"
+                  >
+                    −
+                  </button>
+                  <div className="flex flex-col items-center">
+                    <input
+                      type="number"
+                      min={1}
+                      value={cardioMins}
+                      onChange={(e) => setCardioMins(Math.max(1, parseInt(e.target.value) || 1))}
+                      className="w-20 bg-transparent text-center text-4xl font-mono font-black text-lime-400 focus:outline-none"
+                    />
+                    <span className="text-[10px] font-mono text-zinc-500 uppercase">min</span>
+                  </div>
+                  <button
+                    onClick={() => setCardioMins((m) => m + 1)}
+                    className="w-10 h-12 rounded-xl bg-zinc-800/70 hover:bg-zinc-700 active:scale-90 flex items-center justify-center font-bold text-xl text-zinc-200 transition-transform"
+                  >
+                    +
+                  </button>
+                  <button
+                    onClick={() => setCardioMins((m) => m + 5)}
+                    className="w-12 h-12 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-90 flex items-center justify-center font-bold text-base text-zinc-200 transition-transform font-mono"
+                  >
+                    +5
+                  </button>
+                </div>
 
-          {/* Primary Action Button: Completar Serie & Iniciar Cronómetro */}
-          <button
-            onClick={() => {
-              const finalWeightKg = unit === 'lb' ? parseFloat((weight * 0.45359237).toFixed(2)) : weight;
-              completeSet(reps, finalWeightKg);
-              reset();
-              start();
-            }}
-            className="w-full bg-lime-400 hover:bg-lime-300 text-zinc-950 font-black text-lg py-5 rounded-2xl uppercase tracking-wider shadow-lg shadow-lime-400/20 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
-          >
-            <Check className="w-5 h-5 stroke-[3]" />
-            Fin Serie #{currentSetNum} → Descanso
-          </button>
+                {/* Quick minute presets */}
+                <div className="flex flex-wrap justify-center gap-1.5 mt-4">
+                  {[10, 15, 20, 30, 45, 60].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setCardioMins(preset)}
+                      className={`px-3 py-1 rounded-lg font-mono text-xs font-bold transition-colors ${
+                        cardioMins === preset
+                          ? 'bg-lime-400 text-zinc-950'
+                          : 'bg-zinc-800 text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {preset}m
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Optional Distance / Intensity / Notes */}
+              <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4">
+                <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-2">
+                  Distancia, nivel o calorías (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={cardioNotes}
+                  onChange={(e) => setCardioNotes(e.target.value)}
+                  placeholder="Ej: 3.5 km · Inclinación 6 · 240 kcal"
+                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-lime-400/60"
+                />
+              </div>
+
+              {/* Primary Action Button for Cardio: Save & finish cardio */}
+              <button
+                onClick={() => {
+                  completeSet(0, 0, {
+                    duration_secs: Math.max(1, cardioMins) * 60,
+                    notes: cardioNotes.trim() || null,
+                    skipRest: true,
+                  });
+                }}
+                className="w-full bg-lime-400 hover:bg-lime-300 text-zinc-950 font-black text-base py-5 rounded-2xl uppercase tracking-wider shadow-lg shadow-lime-400/20 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
+              >
+                <Check className="w-5 h-5 stroke-[3]" />
+                Guardar Cardio ({cardioMins} min) y Terminar
+              </button>
+
+              {/* Secondary Button if doing intervals */}
+              <button
+                onClick={() => {
+                  completeSet(0, 0, {
+                    duration_secs: Math.max(1, cardioMins) * 60,
+                    notes: cardioNotes.trim() || null,
+                  });
+                  reset();
+                  start();
+                }}
+                className="w-full bg-zinc-900 border border-zinc-800 hover:border-zinc-700 text-zinc-300 font-bold py-3.5 rounded-xl uppercase text-xs tracking-wider transition-colors flex items-center justify-center gap-2"
+              >
+                <TimerIcon className="w-4 h-4 text-cyan-400" />
+                Registrar intervalo #{currentSetNum} → Descanso
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                {/* Reps */}
+                <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 flex flex-col items-center">
+                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-3">
+                    Repeticiones
+                  </span>
+                  <div className="flex items-center gap-2 w-full justify-between">
+                    <button
+                      onClick={() => setReps((r) => Math.max(0, r - 1))}
+                      className="w-12 h-12 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-90 flex items-center justify-center font-bold text-xl text-zinc-200 transition-transform"
+                    >
+                      −
+                    </button>
+                    <input
+                      type="number"
+                      value={reps}
+                      onChange={(e) => setReps(Math.max(0, parseInt(e.target.value) || 0))}
+                      className="w-16 bg-transparent text-center text-3xl font-mono font-black text-lime-400 focus:outline-none"
+                    />
+                    <button
+                      onClick={() => setReps((r) => r + 1)}
+                      className="w-12 h-12 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-90 flex items-center justify-center font-bold text-xl text-zinc-200 transition-transform"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                {/* Weight */}
+                <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 flex flex-col items-center relative">
+                  <div className="flex items-center justify-between w-full mb-3">
+                    <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
+                      Peso
+                    </span>
+                    <button
+                      onClick={handleToggleUnit}
+                      className="px-2 py-0.5 rounded-md bg-zinc-800 text-[10px] font-bold uppercase text-zinc-300 hover:text-lime-400 border border-zinc-700"
+                    >
+                      {unit}
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2 w-full justify-between">
+                    <button
+                      onClick={() => setWeight((w) => Math.max(0, parseFloat((w - 2.5).toFixed(2))))}
+                      className="w-12 h-12 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-90 flex items-center justify-center font-bold text-xl text-zinc-200 transition-transform"
+                    >
+                      −
+                    </button>
+                    <input
+                      type="number"
+                      step="0.5"
+                      value={weight}
+                      onChange={(e) => setWeight(Math.max(0, parseFloat(e.target.value) || 0))}
+                      className="w-16 bg-transparent text-center text-3xl font-mono font-black text-lime-400 focus:outline-none"
+                    />
+                    <button
+                      onClick={() => setWeight((w) => parseFloat((w + 2.5).toFixed(2)))}
+                      className="w-12 h-12 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-90 flex items-center justify-center font-bold text-xl text-zinc-200 transition-transform"
+                    >
+                      +
+                    </button>
+                  </div>
+                  <span className="text-[9px] text-zinc-600 font-mono mt-1">paso: ±2.5 {unit}</span>
+                </div>
+              </div>
+
+              {/* Primary Action Button: Completar Serie & Iniciar Cronómetro */}
+              <button
+                onClick={() => {
+                  const finalWeightKg = unit === 'lb' ? parseFloat((weight * 0.45359237).toFixed(2)) : weight;
+                  completeSet(reps, finalWeightKg);
+                  reset();
+                  start();
+                }}
+                className="w-full bg-lime-400 hover:bg-lime-300 text-zinc-950 font-black text-lg py-5 rounded-2xl uppercase tracking-wider shadow-lg shadow-lime-400/20 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
+              >
+                <Check className="w-5 h-5 stroke-[3]" />
+                Fin Serie #{currentSetNum} → Descanso
+              </button>
+            </>
+          )}
 
           {/* Completed Sets Section with Editing */}
           {activeEx.sets.length > 0 && (
             <div className="mt-2 space-y-2">
               <div className="flex items-center justify-between px-1">
                 <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
-                  Series finiquitadas ({activeEx.sets.length})
+                  {isCardio ? `Bloques registrados (${activeEx.sets.length})` : `Series finiquitadas (${activeEx.sets.length})`}
                 </span>
                 <span className="text-[10px] font-mono text-zinc-600">
                   Toca para editar
@@ -750,12 +942,25 @@ export default function WorkoutActivePage() {
                   >
                     <div className="flex items-center gap-3">
                       <span className="w-7 h-7 rounded-lg bg-zinc-800 text-lime-400 font-mono font-bold text-xs flex items-center justify-center">
-                        S{idx + 1}
+                        {isCardio ? `B${idx + 1}` : `S${idx + 1}`}
                       </span>
                       <div className="font-mono text-sm">
-                        <span className="text-white font-bold">{s.reps} reps</span>
-                        <span className="text-zinc-600 mx-1.5">×</span>
-                        <span className="text-white font-bold">{s.weight_kg} kg</span>
+                        {isCardio ? (
+                          <>
+                            <span className="text-white font-bold">
+                              {Math.max(1, Math.round((s.duration_secs ?? 0) / 60))} min
+                            </span>
+                            {s.notes && (
+                              <span className="text-zinc-400 text-xs block">{s.notes}</span>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <span className="text-white font-bold">{s.reps} reps</span>
+                            <span className="text-zinc-600 mx-1.5">×</span>
+                            <span className="text-white font-bold">{s.weight_kg} kg</span>
+                          </>
+                        )}
                       </div>
                     </div>
 
@@ -836,9 +1041,15 @@ export default function WorkoutActivePage() {
             </span>
             {lastSet && (
               <div className="mt-2 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-zinc-900 border border-zinc-800 font-mono text-xs">
-                <span className="text-lime-400 font-bold">✓ Serie #{activeEx.sets.length} completada</span>
+                <span className="text-lime-400 font-bold">
+                  ✓ {activeEx.category === 'Cardio' ? `Bloque #${activeEx.sets.length} completado` : `Serie #${activeEx.sets.length} completada`}
+                </span>
                 <span className="text-zinc-600">·</span>
-                <span className="text-zinc-300">{lastSet.reps} reps × {lastSet.weight_kg} kg</span>
+                <span className="text-zinc-300">
+                  {activeEx.category === 'Cardio'
+                    ? `${Math.max(1, Math.round((lastSet.duration_secs ?? 0) / 60))} min${lastSet.notes ? ` · ${lastSet.notes}` : ''}`
+                    : `${lastSet.reps} reps × ${lastSet.weight_kg} kg`}
+                </span>
               </div>
             )}
           </div>
@@ -874,7 +1085,7 @@ export default function WorkoutActivePage() {
               }}
               className="w-full bg-lime-400 hover:bg-lime-300 text-zinc-950 font-black text-lg py-5 rounded-2xl uppercase tracking-wider shadow-xl shadow-lime-400/25 active:scale-[0.98] transition-all"
             >
-              ⏹ Parar descanso e iniciar Serie #{((activeEx?.sets.length ?? 0) + 1)}
+              ⏹ Parar descanso e iniciar {activeEx?.category === 'Cardio' ? 'Bloque' : 'Serie'} #{((activeEx?.sets.length ?? 0) + 1)}
             </button>
 
             <button
@@ -920,7 +1131,12 @@ export default function WorkoutActivePage() {
             </h2>
             {activeEx && (
               <p className="text-zinc-400 text-sm mt-1">
-                {activeEx.exerciseName} · <span className="font-mono text-lime-400">{activeEx.sets.length} series</span>
+                {activeEx.exerciseName} ·{' '}
+                <span className="font-mono text-lime-400">
+                  {activeEx.category === 'Cardio'
+                    ? `${activeEx.sets.reduce((acc, s) => acc + Math.max(1, Math.round((s.duration_secs ?? 0) / 60)), 0)} min`
+                    : `${activeEx.sets.length} series`}
+                </span>
               </p>
             )}
           </div>

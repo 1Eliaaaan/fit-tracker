@@ -256,14 +256,19 @@ export default function WorkoutSummaryPage() {
                 {ex.exerciseName}
               </h3>
               <div className="space-y-1">
-                {ex.sets.map((s, sIdx) => (
-                  <div key={sIdx} className="flex justify-between text-xs font-mono text-zinc-500">
-                    <span>Serie {sIdx + 1}</span>
-                    <span className="text-zinc-300">
-                      {s.reps} reps × {s.weight_kg} kg
-                    </span>
-                  </div>
-                ))}
+                {ex.sets.map((s, sIdx) => {
+                  const isCardio = ex.category === 'Cardio' || (s.duration_secs != null && !s.reps && !s.weight_kg);
+                  return (
+                    <div key={sIdx} className="flex justify-between text-xs font-mono text-zinc-500">
+                      <span>{isCardio ? `Bloque ${sIdx + 1}` : `Serie ${sIdx + 1}`}</span>
+                      <span className="text-zinc-300">
+                        {isCardio
+                          ? `${Math.max(1, Math.round((s.duration_secs ?? 0) / 60))} min${s.notes ? ` · ${s.notes}` : ''}`
+                          : `${s.reps} reps × ${s.weight_kg} kg`}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           ))}

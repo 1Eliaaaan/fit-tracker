@@ -155,7 +155,7 @@ export async function addExerciseSet(
 
 export async function updateExerciseSet(
   setId: string,
-  updates: Partial<Pick<ExerciseSet, 'reps' | 'weight_kg' | 'rest_secs' | 'rpe' | 'notes'>>
+  updates: Partial<Pick<ExerciseSet, 'reps' | 'weight_kg' | 'duration_secs' | 'rest_secs' | 'rpe' | 'notes'>>
 ): Promise<ExerciseSet> {
   const { data, error } = await supabase
     .from('exercise_sets')
@@ -177,7 +177,7 @@ export async function createManualSession(
     exerciseId: string;
     exerciseName: string;
     category: string;
-    sets: { reps: number; weight_kg: number }[];
+    sets: { reps: number; weight_kg: number; duration_secs?: number | null; notes?: string | null }[];
   }[]
 ): Promise<string> {
   const startedAt = new Date(`${dateStr}T10:00:00`).toISOString();
@@ -203,6 +203,7 @@ export async function createManualSession(
   // 2. Insert exercises and sets
   for (let i = 0; i < exercises.length; i++) {
     const ex = exercises[i];
+    const isCardio = ex.category === 'Cardio';
     const { data: dbEx, error: exErr } = await supabase
       .from('session_exercises')
       .insert({
@@ -222,9 +223,11 @@ export async function createManualSession(
         session_exercise_id: dbEx.id,
         user_id: userId,
         set_number: sIdx + 1,
-        reps: s.reps,
-        weight_kg: s.weight_kg,
-        rest_secs: 90,
+        reps: isCardio ? null : s.reps,
+        weight_kg: isCardio ? null : s.weight_kg,
+        duration_secs: s.duration_secs ?? null,
+        notes: s.notes ?? null,
+        rest_secs: isCardio ? null : 90,
       }));
 
       const { error: setsErr } = await supabase
@@ -241,14 +244,17 @@ export async function addSetToExistingExercise(
   sessionExerciseId: string,
   userId: string,
   setNumber: number,
-  reps: number,
-  weight_kg: number
+  reps: number | null,
+  weight_kg: number | null,
+  options?: { duration_secs?: number | null; notes?: string | null; rest_secs?: number | null }
 ): Promise<ExerciseSet> {
   return await addExerciseSet(sessionExerciseId, userId, {
     set_number: setNumber,
     reps,
     weight_kg,
-    rest_secs: 90,
+    duration_secs: options?.duration_secs ?? null,
+    notes: options?.notes ?? null,
+    rest_secs: options?.rest_secs !== undefined ? options.rest_secs : 90,
   });
 }
 
@@ -396,8 +402,10 @@ export async function persistActiveWorkout(
           session_exercise_id: dbEx.id,
           user_id: userId,
           set_number: set.setNumber,
-          reps: set.reps,
-          weight_kg: set.weight_kg,
+          reps: originalEx.category === 'Cardio' ? null : set.reps,
+          weight_kg: originalEx.category === 'Cardio' ? null : set.weight_kg,
+          duration_secs: set.duration_secs ?? null,
+          notes: set.notes ?? null,
           rest_secs: set.rest_secs,
         });
       }
@@ -539,7 +547,7 @@ export async function fetchLastExercisePerformance(
     .select(`
       id,
       workout_sessions!inner ( started_at ),
-      exercise_sets ( set_number, reps, weight_kg, rest_secs )
+      exercise_sets ( set_number, reps, weight_kg, duration_secs, notes, rest_secs )
     `)
     .eq('user_id', userId)
     .eq('exercise_id', exerciseId)
