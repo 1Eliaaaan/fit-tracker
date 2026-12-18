@@ -17,9 +17,14 @@ export default function Dashboard() {
     enabled: !!user?.id,
   });
 
-  const isActive = workout !== null && workout.phase !== 'idle';
+  const isFinished = workout !== null && workout.phase === 'finished';
+  const isActive = workout !== null && workout.phase !== 'idle' && workout.phase !== 'finished';
 
   const handleStart = () => {
+    if (isFinished) {
+      navigate('/workout/summary');
+      return;
+    }
     if (!isActive) {
       startWorkout();
     }
@@ -47,7 +52,12 @@ export default function Dashboard() {
           onClick={handleStart}
           className="w-full flex items-center justify-center gap-3 bg-lime-400 hover:bg-lime-500 text-zinc-950 font-black text-xl py-6 rounded-2xl shadow-[0_0_20px_rgba(163,230,53,0.3)] transition-transform active:scale-95 uppercase tracking-wide"
         >
-          {isActive ? (
+          {isFinished ? (
+            <>
+              <Play className="w-7 h-7 fill-current" />
+              {workout?.sessionId ? 'Ver Resumen Guardado' : 'Guardar Sesión Pendiente'}
+            </>
+          ) : isActive ? (
             <>
               <Play className="w-7 h-7 fill-current" />
               Continuar Entrenamiento

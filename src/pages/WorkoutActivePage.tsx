@@ -74,9 +74,9 @@ export default function WorkoutActivePage() {
     if (phase === 'executing_set' && user) {
       const activeEx = getCurrentExercise();
       if (activeEx) {
-        fetchLastExercisePerformance(user.id, activeEx.exerciseId).then(res => {
-          setLastPerformance(res);
-        });
+        fetchLastExercisePerformance(user.id, activeEx.exerciseId)
+          .then((res) => setLastPerformance(res))
+          .catch(() => setLastPerformance(null));
       }
     } else if (phase !== 'resting') {
       setLastPerformance(null);
@@ -118,8 +118,9 @@ export default function WorkoutActivePage() {
   const [showSessionHistory, setShowSessionHistory] = useState(false);
   const [showFinishConfirm, setShowFinishConfirm] = useState(false);
 
-  // Guard back navigation
+  // Guard back navigation (solo mientras el entreno está activo, no cuando ya terminó)
   useEffect(() => {
+    if (phase === 'finished') return;
     window.history.pushState(null, '', window.location.pathname);
     const handler = () => {
       if (window.confirm('¿Seguro que deseas salir del entrenamiento activo?')) {
@@ -130,25 +131,28 @@ export default function WorkoutActivePage() {
     };
     window.addEventListener('popstate', handler);
     return () => window.removeEventListener('popstate', handler);
-  }, [navigate]);
+  }, [navigate, phase]);
 
   // Pre-fill reps & weight (or cardio duration) from last completed set
   useEffect(() => {
     if (phase === 'executing_set') {
       const ex = getCurrentExercise();
+      const validSets = (ex?.sets ?? []).filter(Boolean);
       if (ex?.category === 'Cardio') {
-        if (ex.sets.length > 0) {
-          const last = ex.sets[ex.sets.length - 1];
+        if (validSets.length > 0) {
+          const last = validSets[validSets.length - 1];
           setCardioMins(Math.max(1, Math.round((last.duration_secs ?? 1200) / 60)));
           setCardioNotes(last.notes ?? '');
         } else {
           setCardioMins(20);
           setCardioNotes('');
         }
-      } else if (ex && ex.sets.length > 0) {
-        const last = ex.sets[ex.sets.length - 1];
-        setReps(last.reps);
-        setWeight(unit === 'lb' ? parseFloat((last.weight_kg * 2.20462).toFixed(2)) : last.weight_kg);
+      } else if (ex && validSets.length > 0) {
+        const last = validSets[validSets.length - 1];
+        const safeReps = Number.isFinite(Number(last.reps)) ? Number(last.reps) : 10;
+        const safeWeight = Number.isFinite(Number(last.weight_kg)) ? Number(last.weight_kg) : 0;
+        setReps(safeReps);
+        setWeight(unit === 'lb' ? parseFloat((safeWeight * 2.20462).toFixed(2)) : safeWeight);
       }
     }
   }, [phase, getCurrentExercise, unit]);
@@ -177,13 +181,15 @@ export default function WorkoutActivePage() {
 
   // Open set editor
   const handleOpenEditSet = (exerciseIndex: number, setIndex: number, s: ActiveSet) => {
+    if (!s) return;
+    const safeWeight = Number.isFinite(Number(s.weight_kg)) ? Number(s.weight_kg) : 0;
     setEditingExerciseIndex(exerciseIndex);
     setEditingSetIndex(setIndex);
-    setEditReps(s.reps);
-    setEditWeight(unit === 'lb' ? parseFloat((s.weight_kg * 2.20462).toFixed(2)) : s.weight_kg);
+    setEditReps(Number.isFinite(Number(s.reps)) ? Number(s.reps) : 0);
+    setEditWeight(unit === 'lb' ? parseFloat((safeWeight * 2.20462).toFixed(2)) : safeWeight);
     setEditDurationMins(Math.max(1, Math.round((s.duration_secs ?? 1200) / 60)));
     setEditNotes(s.notes ?? '');
-    setEditRest(s.rest_secs);
+    setEditRest(s.rest_secs ?? null);
   };
 
   const handleSaveEditedSet = () => {
@@ -370,11 +376,13 @@ export default function WorkoutActivePage() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-4">
-              {workout.exercises.length === 0 ? (
+              {(workout.exercises ?? []).filter(Boolean).length === 0 ? (
                 <div className="text-center text-zinc-500 font-mono py-10">No has iniciado ningún ejercicio aún.</div>
               ) : (
-                workout.exercises.map((ex, exIdx) => (
-                  <div key={ex.tempId} className="bg-zinc-900/50 border border-zinc-800 rounded-2xl p-4">
+                (workout.exercises ?? []).filter(Boolean).map((ex, exIdx) => {
+                  const safeExSets = (ex.sets ?? []).filter(Boolean);
+                  return (
+                  <div key={ex.tempId || exIdx} className="bg-zinc-900/50 border border-zinc-800 rounded-2xl p-4">
                     <div className="flex items-start justify-between mb-3">
                       <div>
                         <h4 className="text-sm font-bold text-white">{ex.exerciseName}</h4>
@@ -393,11 +401,11 @@ export default function WorkoutActivePage() {
                       </button>
                     </div>
 
-                    {ex.sets.length === 0 ? (
+                    {safeExSets.length === 0 ? (
                       <p className="text-xs text-zinc-600 font-mono italic">Sin series registradas</p>
                     ) : (
                       <div className="space-y-1.5">
-                        {ex.sets.map((s, setIdx) => (
+                        {safeExSets.map((s, setIdx) => (
                           <div
                             key={setIdx}
                             onClick={() => handleOpenEditSet(exIdx, setIdx, s)}
@@ -426,7 +434,8 @@ export default function WorkoutActivePage() {
                       </div>
                     )}
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
           </motion.div>
@@ -659,7 +668,8 @@ export default function WorkoutActivePage() {
         </div>
       );
     }
-    const currentSetNum = activeEx.sets.length + 1;
+    const safeSets = (activeEx.sets ?? []).filter(Boolean);
+    const currentSetNum = safeSets.length + 1;
     const isCardio = activeEx.category === 'Cardio';
 
     return (
@@ -690,9 +700,9 @@ export default function WorkoutActivePage() {
               <span className="px-2.5 py-0.5 rounded-lg bg-lime-400 text-zinc-950 font-mono font-black text-sm">
                 #{currentSetNum}
               </span>
-              {activeEx.sets.length > 0 && (
+              {safeSets.length > 0 && (
                 <span className="text-xs font-mono text-zinc-600">
-                  ({activeEx.sets.length} {isCardio ? 'registrados' : 'finiquitadas'})
+                  ({safeSets.length} {isCardio ? 'registrados' : 'finiquitadas'})
                 </span>
               )}
             </div>
@@ -706,7 +716,9 @@ export default function WorkoutActivePage() {
                     Entreno Anterior
                   </span>
                   <span className="text-[10px] font-mono text-zinc-500">
-                    {new Date(lastPerformance.workout_sessions.started_at).toLocaleDateString()}
+                    {lastPerformance.workout_sessions?.started_at
+                      ? new Date(lastPerformance.workout_sessions.started_at).toLocaleDateString()
+                      : ''}
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -922,11 +934,11 @@ export default function WorkoutActivePage() {
           )}
 
           {/* Completed Sets Section with Editing */}
-          {activeEx.sets.length > 0 && (
+          {safeSets.length > 0 && (
             <div className="mt-2 space-y-2">
               <div className="flex items-center justify-between px-1">
                 <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
-                  {isCardio ? `Bloques registrados (${activeEx.sets.length})` : `Series finiquitadas (${activeEx.sets.length})`}
+                  {isCardio ? `Bloques registrados (${safeSets.length})` : `Series finiquitadas (${safeSets.length})`}
                 </span>
                 <span className="text-[10px] font-mono text-zinc-600">
                   Toca para editar
@@ -934,7 +946,7 @@ export default function WorkoutActivePage() {
               </div>
 
               <div className="space-y-1.5">
-                {activeEx.sets.map((s, idx) => (
+                {safeSets.map((s, idx) => (
                   <div
                     key={idx}
                     onClick={() => handleOpenEditSet(workout.currentExerciseIndex, idx, s)}
@@ -981,7 +993,7 @@ export default function WorkoutActivePage() {
 
           {/* Finish or Cancel Exercise Button */}
           <div className="pt-2">
-            {activeEx.sets.length === 0 ? (
+            {safeSets.length === 0 ? (
               <button
                 onClick={() => deleteExercise(workout.currentExerciseIndex)}
                 className="w-full bg-red-500/10 border border-red-500/20 hover:bg-red-500/20 text-red-400 font-bold py-3.5 rounded-xl uppercase text-xs tracking-wider transition-colors"
@@ -1022,7 +1034,8 @@ export default function WorkoutActivePage() {
         </div>
       );
     }
-    const lastSet = activeEx.sets[activeEx.sets.length - 1];
+    const safeSets = (activeEx.sets ?? []).filter(Boolean);
+    const lastSet = safeSets[safeSets.length - 1];
 
     return (
       <AnimatePresence mode="wait">
@@ -1042,7 +1055,7 @@ export default function WorkoutActivePage() {
             {lastSet && (
               <div className="mt-2 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-zinc-900 border border-zinc-800 font-mono text-xs">
                 <span className="text-lime-400 font-bold">
-                  ✓ {activeEx.category === 'Cardio' ? `Bloque #${activeEx.sets.length} completado` : `Serie #${activeEx.sets.length} completada`}
+                  ✓ {activeEx.category === 'Cardio' ? `Bloque #${safeSets.length} completado` : `Serie #${safeSets.length} completada`}
                 </span>
                 <span className="text-zinc-600">·</span>
                 <span className="text-zinc-300">
@@ -1085,7 +1098,7 @@ export default function WorkoutActivePage() {
               }}
               className="w-full bg-lime-400 hover:bg-lime-300 text-zinc-950 font-black text-lg py-5 rounded-2xl uppercase tracking-wider shadow-xl shadow-lime-400/25 active:scale-[0.98] transition-all"
             >
-              ⏹ Parar descanso e iniciar {activeEx?.category === 'Cardio' ? 'Bloque' : 'Serie'} #{((activeEx?.sets.length ?? 0) + 1)}
+              ⏹ Parar descanso e iniciar {activeEx?.category === 'Cardio' ? 'Bloque' : 'Serie'} #{safeSets.length + 1}
             </button>
 
             <button
@@ -1134,8 +1147,8 @@ export default function WorkoutActivePage() {
                 {activeEx.exerciseName} ·{' '}
                 <span className="font-mono text-lime-400">
                   {activeEx.category === 'Cardio'
-                    ? `${activeEx.sets.reduce((acc, s) => acc + Math.max(1, Math.round((s.duration_secs ?? 0) / 60)), 0)} min`
-                    : `${activeEx.sets.length} series`}
+                    ? `${(activeEx.sets ?? []).filter(Boolean).reduce((acc, s) => acc + Math.max(1, Math.round((s.duration_secs ?? 0) / 60)), 0)} min`
+                    : `${(activeEx.sets ?? []).filter(Boolean).length} series`}
                 </span>
               </p>
             )}
@@ -1169,5 +1182,56 @@ export default function WorkoutActivePage() {
     );
   }
 
-  return null;
+  if (phase === 'finished') {
+    return (
+      <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col justify-center items-center p-6 gap-4 text-center">
+        <div className="w-14 h-14 rounded-full bg-lime-400/10 border border-lime-400/30 flex items-center justify-center text-lime-400">
+          <Check className="w-7 h-7 stroke-[3]" />
+        </div>
+        <p className="text-sm font-black uppercase tracking-wider text-white">
+          Finalizando entrenamiento...
+        </p>
+        <p className="text-xs text-zinc-500 font-mono max-w-xs">
+          Si no cambia automáticamente en un segundo, toca el botón para ver tu resumen y guardar.
+        </p>
+        <div className="w-full max-w-xs space-y-2.5 mt-2">
+          <button
+            onClick={() => navigate('/workout/summary', { replace: true })}
+            className="w-full bg-lime-400 hover:bg-lime-300 text-zinc-950 font-black px-6 py-4 rounded-xl uppercase tracking-wider text-sm"
+          >
+            Ir al Resumen y Guardar
+          </button>
+          <button
+            onClick={() => setPhase('selecting_exercise')}
+            className="w-full bg-zinc-900 border border-zinc-800 text-zinc-300 font-bold px-6 py-3 rounded-xl uppercase tracking-wider text-xs"
+          >
+            Seguir Editando Sesión
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col justify-center items-center p-6 gap-4 text-center">
+      <Dumbbell className="w-10 h-10 text-lime-400" />
+      <p className="text-zinc-400 font-mono text-sm">
+        Estado inesperado de sesión ({String(phase)}). Tus ejercicios siguen intactos.
+      </p>
+      <div className="w-full max-w-xs space-y-2.5">
+        <button
+          onClick={() => setPhase('selecting_exercise')}
+          className="w-full bg-lime-400 text-zinc-950 font-black px-6 py-3.5 rounded-xl uppercase tracking-wider text-xs"
+        >
+          Recuperar Sesión
+        </button>
+        <button
+          onClick={() => navigate('/dashboard', { replace: true })}
+          className="w-full bg-zinc-900 border border-zinc-800 text-zinc-300 font-bold px-6 py-3 rounded-xl uppercase tracking-wider text-xs"
+        >
+          Volver al Inicio
+        </button>
+      </div>
+    </div>
+  );
 }

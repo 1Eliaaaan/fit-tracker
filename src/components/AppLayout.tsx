@@ -26,9 +26,11 @@ export default function AppLayout() {
   const navigate = useNavigate();
   const workout = useWorkoutStore((s) => s.workout);
 
-  // Highlight workout tab if session active
+  // Highlight workout tab if session active or pending save
+  const isWorkoutFinished = workout !== null && workout.phase === 'finished';
   const isWorkoutActive =
     workout !== null && workout.phase !== 'idle' && workout.phase !== 'finished';
+  const hasPendingWorkout = isWorkoutActive || isWorkoutFinished;
 
   return (
     <div className="min-h-screen bg-zinc-950 font-sans text-zinc-100">
@@ -46,19 +48,19 @@ export default function AppLayout() {
 
         {/* Active Workout Banner */}
         <AnimatePresence>
-          {isWorkoutActive && (
+          {hasPendingWorkout && (
             <motion.button
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: 'auto', opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
-              onClick={() => navigate('/workout/active')}
+              onClick={() => navigate(isWorkoutFinished ? '/workout/summary' : '/workout/active')}
               className="mx-3 mt-3 flex items-center gap-2 px-4 py-3 rounded-xl bg-lime-400/10 border border-lime-400/30 text-lime-400 text-sm font-bold hover:bg-lime-400/20 transition-colors"
             >
               <span className="relative flex h-2 w-2">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-lime-400 opacity-75" />
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-lime-400" />
               </span>
-              Sesión activa
+              {isWorkoutFinished ? 'Guardar sesión' : 'Sesión activa'}
             </motion.button>
           )}
         </AnimatePresence>
@@ -97,7 +99,9 @@ export default function AppLayout() {
         <div className="px-3 pb-6">
           <button
             onClick={() => {
-              if (isWorkoutActive) {
+              if (isWorkoutFinished) {
+                navigate('/workout/summary');
+              } else if (isWorkoutActive) {
                 navigate('/workout/active');
               } else {
                 navigate('/dashboard');
@@ -106,7 +110,7 @@ export default function AppLayout() {
             className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-lime-400 hover:bg-lime-300 text-zinc-950 font-black text-sm transition-all uppercase tracking-wide shadow-lg shadow-lime-400/20"
           >
             <Dumbbell size={16} />
-            {isWorkoutActive ? 'Continuar' : 'Entrenar'}
+            {isWorkoutFinished ? 'Guardar' : isWorkoutActive ? 'Continuar' : 'Entrenar'}
           </button>
         </div>
       </aside>
@@ -130,19 +134,19 @@ export default function AppLayout() {
 
       {/* ── Mobile Active Workout FAB ────────────────────────── */}
       <AnimatePresence>
-        {isWorkoutActive && (
+        {hasPendingWorkout && (
           <motion.button
             initial={{ scale: 0, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0, opacity: 0 }}
-            onClick={() => navigate('/workout/active')}
+            onClick={() => navigate(isWorkoutFinished ? '/workout/summary' : '/workout/active')}
             className="md:hidden fixed bottom-24 right-4 z-50 flex items-center gap-2 px-4 py-3 rounded-2xl bg-lime-400 text-zinc-950 font-black text-sm shadow-xl shadow-lime-400/40"
           >
             <span className="relative flex h-2 w-2">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-zinc-950 opacity-50" />
               <span className="relative inline-flex rounded-full h-2 w-2 bg-zinc-950" />
             </span>
-            En curso
+            {isWorkoutFinished ? 'Guardar' : 'En curso'}
           </motion.button>
         )}
       </AnimatePresence>

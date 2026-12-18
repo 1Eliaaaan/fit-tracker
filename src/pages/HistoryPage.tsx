@@ -489,7 +489,7 @@ export default function HistoryPage() {
       </header>
 
       {/* Banner de Entrenamiento Activo o Pendiente de Guardar */}
-      {workout && workout.exercises.some((ex) => ex.sets && ex.sets.length > 0) && (
+      {workout && !workout.sessionId && (workout.exercises ?? []).some((ex) => ex && ex.sets && ex.sets.filter(Boolean).length > 0) && (
         <div className="bg-lime-400/10 border border-lime-400/30 rounded-2xl p-4 flex items-center justify-between gap-3 mb-6 shadow-lg shadow-lime-400/5">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-lime-400/20 flex items-center justify-center shrink-0">

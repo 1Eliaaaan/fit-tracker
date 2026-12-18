@@ -1,7 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CheckCircle2, TrendingUp, Clock, Activity, Dumbbell, ArrowLeft, AlertTriangle, RefreshCw } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  CheckCircle2,
+  TrendingUp,
+  Clock,
+  Activity,
+  Dumbbell,
+  ArrowLeft,
+  AlertTriangle,
+  RefreshCw,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthProvider';
 import { useWorkoutStore } from '../stores/workoutStore';
 import { persistActiveWorkout, fetchSessionById, fetchProfile } from '../services/workout.service';
@@ -10,10 +19,11 @@ import type { SessionAISummary } from '../types';
 
 export default function WorkoutSummaryPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { user, session } = useAuth();
-  const { workout, cancelWorkout } = useWorkoutStore();
+  const { workout, cancelWorkout, setPhase, markWorkoutSaved } = useWorkoutStore();
 
-  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessionId, setSessionId] = useState<string | null>(() => workout?.sessionId ?? null);
   const [aiSummary, setAiSummary] = useState<SessionAISummary | null>(null);
   const [isAiLoading, setIsAiLoading] = useState(false);
   const [isPersisting, setIsPersisting] = useState(false);
@@ -22,30 +32,57 @@ export default function WorkoutSummaryPage() {
   const [retryTrigger, setRetryTrigger] = useState(0);
   const isSaving = useRef(false);
 
-  // Duration calculation
-  const durationSecs = workout
-    ? Math.floor((Date.now() - new Date(workout.startedAt).getTime()) / 1000)
-    : 0;
+  // Sanitize exercises and sets so malformed/null items in localStorage never crash render
+  const safeExercises = useMemo(() => {
+    return (workout?.exercises ?? [])
+      .filter((ex) => Boolean(ex && typeof ex === 'object'))
+      .map((ex) => ({
+        ...ex,
+        sets: (ex.sets ?? [])
+          .filter((s) => Boolean(s && typeof s === 'object'))
+          .map((s) => ({
+            ...s,
+            reps: Number.isFinite(Number(s.reps)) ? Number(s.reps) : 0,
+            weight_kg: Number.isFinite(Number(s.weight_kg)) ? Number(s.weight_kg) : 0,
+          })),
+      }));
+  }, [workout]);
+
+  // Safe duration calculation
+  const parsedStart = workout?.startedAt ? new Date(workout.startedAt).getTime() : NaN;
+  const durationSecs = Number.isFinite(parsedStart)
+    ? Math.max(60, Math.floor((Date.now() - parsedStart) / 1000))
+    : 3600;
 
   // Quick local metrics from store (shown immediately while persisting)
-  const localExerciseCount = workout?.exercises.length ?? 0;
-  const localTotalSets = workout?.exercises.reduce((acc, ex) => acc + ex.sets.length, 0) ?? 0;
-  const localTotalVolume = workout?.exercises.reduce(
+  const localExerciseCount = safeExercises.length;
+  const localTotalSets = safeExercises.reduce((acc, ex) => acc + ex.sets.length, 0);
+  const localTotalVolume = safeExercises.reduce(
     (acc, ex) =>
       acc + ex.sets.reduce((sAcc, s) => sAcc + s.reps * s.weight_kg, 0),
     0
-  ) ?? 0;
+  );
 
   const performSave = async () => {
-    if (!workout || !user || isSaving.current || sessionId) return;
+    if (!workout || !user || isSaving.current || sessionId || workout.sessionId) return;
     isSaving.current = true;
     setIsPersisting(true);
     setPersistenceError(null);
 
     try {
-      const sid = await persistActiveWorkout(user.id, workout, durationSecs);
+      const sanitizedForSave = {
+        ...workout,
+        exercises: safeExercises,
+      };
+      const sid = await persistActiveWorkout(user.id, sanitizedForSave, durationSecs);
+      markWorkoutSaved(sid);
       setSessionId(sid);
       setIsPersisting(false);
+
+      queryClient.invalidateQueries({ queryKey: ['sessions'] });
+      queryClient.invalidateQueries({ queryKey: ['sessions-history'] });
+      queryClient.invalidateQueries({ queryKey: ['stats-sessions'] });
+      queryClient.invalidateQueries({ queryKey: ['personal-records'] });
 
       // Now generate AI summary in background
       setIsAiLoading(true);
@@ -80,8 +117,9 @@ export default function WorkoutSummaryPage() {
       }
     } catch (err: any) {
       console.error('Persistence error:', err);
+      const detail = err?.message ? ` (${err.message})` : '';
       setPersistenceError(
-        'Hubo un problema de conexión al guardar el entrenamiento en la base de datos. Tus datos siguen intactos en esta pantalla. Por favor toca "Reintentar Guardar".'
+        `Hubo un problema al guardar el entrenamiento en la base de datos${detail}. Tus datos siguen intactos en esta pantalla. Por favor toca "Reintentar Guardar Ahora".`
       );
       setIsPersisting(false);
     } finally {
@@ -90,14 +128,33 @@ export default function WorkoutSummaryPage() {
   };
 
   useEffect(() => {
-    if (workout && user && !sessionId) {
+    if (!workout || !user) return;
+    if (workout.sessionId) {
+      setSessionId(workout.sessionId);
+      fetchSessionById(workout.sessionId)
+        .then((saved) => {
+          const existingAi = Array.isArray(saved.session_ai_summary)
+            ? saved.session_ai_summary[0]
+            : saved.session_ai_summary;
+          if (existingAi) setAiSummary(existingAi);
+        })
+        .catch(() => {});
+      return;
+    }
+    if (!sessionId) {
       performSave();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workout, user, retryTrigger]);
 
   const handleRetry = () => {
     isSaving.current = false;
     setRetryTrigger((prev) => prev + 1);
+  };
+
+  const handleBackToEdit = () => {
+    setPhase('selecting_exercise');
+    navigate('/workout/active', { replace: true });
   };
 
   const handleGoHome = () => {
@@ -128,18 +185,16 @@ export default function WorkoutSummaryPage() {
   const durationMins = Math.floor(durationSecs / 60);
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 p-4 pb-12 font-sans">
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 p-4 pb-12 font-sans max-w-lg mx-auto">
       {/* Header */}
-      <motion.header
-        initial={{ opacity: 0, y: -12 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="text-center py-8"
-      >
-        <div className={`w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-4 border ${
-          persistenceError
-            ? 'bg-red-500/10 border-red-500/30 text-red-400'
-            : 'bg-lime-400/10 border-lime-400/20 text-lime-400'
-        }`}>
+      <header className="text-center py-8">
+        <div
+          className={`w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-4 border ${
+            persistenceError
+              ? 'bg-red-500/10 border-red-500/30 text-red-400'
+              : 'bg-lime-400/10 border-lime-400/20 text-lime-400'
+          }`}
+        >
           {persistenceError ? (
             <AlertTriangle className="w-10 h-10" />
           ) : (
@@ -147,7 +202,9 @@ export default function WorkoutSummaryPage() {
           )}
         </div>
         <h1 className="text-3xl font-black uppercase tracking-tight leading-tight">
-          Entrenamiento<br />Completado
+          Entrenamiento
+          <br />
+          Completado
         </h1>
         <p className="font-mono text-xs mt-2 uppercase tracking-widest">
           {isPersisting ? (
@@ -160,18 +217,12 @@ export default function WorkoutSummaryPage() {
             ''
           )}
         </p>
-      </motion.header>
+      </header>
 
       {/* Persistence Error Alert & Retry */}
       {persistenceError && (
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mb-6 bg-red-950/40 border border-red-500/40 rounded-2xl p-4 text-center space-y-3"
-        >
-          <p className="text-xs text-red-300 font-mono leading-relaxed">
-            {persistenceError}
-          </p>
+        <div className="mb-6 bg-red-950/40 border border-red-500/40 rounded-2xl p-4 text-center space-y-3">
+          <p className="text-xs text-red-300 font-mono leading-relaxed">{persistenceError}</p>
           <button
             onClick={handleRetry}
             disabled={isPersisting}
@@ -180,16 +231,11 @@ export default function WorkoutSummaryPage() {
             <RefreshCw className={`w-4 h-4 ${isPersisting ? 'animate-spin' : ''}`} />
             {isPersisting ? 'Reintentando...' : 'Reintentar Guardar Ahora'}
           </button>
-        </motion.div>
+        </div>
       )}
 
       {/* Quick metrics */}
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ delay: 0.15 }}
-        className="grid grid-cols-2 gap-3 mb-6"
-      >
+      <div className="grid grid-cols-2 gap-3 mb-6">
         {[
           { icon: <Clock className="w-4 h-4" />, value: `${durationMins}`, unit: 'MIN', label: 'Duración' },
           { icon: <Activity className="w-4 h-4" />, value: localTotalVolume.toLocaleString(), unit: 'KG', label: 'Volumen' },
@@ -207,15 +253,10 @@ export default function WorkoutSummaryPage() {
             </p>
           </div>
         ))}
-      </motion.div>
+      </div>
 
       {/* AI Summary */}
-      <motion.section
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.25 }}
-        className="mb-6 bg-zinc-900 border border-zinc-800 rounded-2xl p-5"
-      >
+      <section className="mb-6 bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
         <h2 className="text-xs font-bold text-zinc-500 uppercase tracking-widest mb-3 flex items-center gap-2">
           <TrendingUp className="w-4 h-4 text-lime-400" /> Análisis IA
         </h2>
@@ -237,27 +278,24 @@ export default function WorkoutSummaryPage() {
             Análisis no disponible. Verifica que la Edge Function esté desplegada.
           </p>
         )}
-      </motion.section>
+      </section>
 
       {/* Exercise breakdown */}
-      <motion.section
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ delay: 0.35 }}
-        className="mb-8"
-      >
+      <section className="mb-8">
         <h2 className="text-xs font-bold text-zinc-600 uppercase tracking-widest mb-3">
           Ejercicios
         </h2>
         <div className="space-y-2">
-          {workout.exercises.map((ex, idx) => (
-            <div key={idx} className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
+          {safeExercises.map((ex, idx) => (
+            <div key={ex.tempId || idx} className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
               <h3 className="font-bold text-zinc-100 uppercase text-sm mb-2">
                 {ex.exerciseName}
               </h3>
               <div className="space-y-1">
                 {ex.sets.map((s, sIdx) => {
-                  const isCardio = ex.category === 'Cardio' || (s.duration_secs != null && !s.reps && !s.weight_kg);
+                  const isCardio =
+                    ex.category === 'Cardio' ||
+                    (s.duration_secs != null && !s.reps && !s.weight_kg);
                   return (
                     <div key={sIdx} className="flex justify-between text-xs font-mono text-zinc-500">
                       <span>{isCardio ? `Bloque ${sIdx + 1}` : `Serie ${sIdx + 1}`}</span>
@@ -273,16 +311,27 @@ export default function WorkoutSummaryPage() {
             </div>
           ))}
         </div>
-      </motion.section>
+      </section>
 
       {/* CTA */}
-      <button
-        onClick={handleGoHome}
-        className="w-full bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 font-black text-base py-5 rounded-2xl uppercase tracking-wide transition-colors flex items-center justify-center gap-2"
-      >
-        <ArrowLeft className="w-5 h-5" />
-        Volver al Inicio
-      </button>
+      <div className="space-y-3">
+        <button
+          onClick={handleGoHome}
+          className="w-full bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 font-black text-base py-5 rounded-2xl uppercase tracking-wide transition-colors flex items-center justify-center gap-2"
+        >
+          <ArrowLeft className="w-5 h-5" />
+          Volver al Inicio
+        </button>
+
+        {!sessionId && (
+          <button
+            onClick={handleBackToEdit}
+            className="w-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 font-bold text-xs py-3.5 rounded-xl uppercase tracking-wider transition-colors"
+          >
+            Seguir Editando Entrenamiento
+          </button>
+        )}
+      </div>
     </div>
   );
 }

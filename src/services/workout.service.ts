@@ -337,9 +337,11 @@ export async function persistActiveWorkout(
   workout: ActiveWorkout,
   durationSecs: number
 ): Promise<string> {
-  const startedAt = workout.startedAt
-    ? new Date(workout.startedAt).toISOString()
-    : new Date(Date.now() - durationSecs * 1000).toISOString();
+  const safeDurationSecs = Math.max(1, Math.round(Number.isFinite(durationSecs) ? durationSecs : 60));
+  const parsedStart = workout.startedAt ? new Date(workout.startedAt).getTime() : NaN;
+  const startedAt = Number.isFinite(parsedStart)
+    ? new Date(parsedStart).toISOString()
+    : new Date(Date.now() - safeDurationSecs * 1000).toISOString();
   const finishedAt = new Date().toISOString();
 
   // 1. Crear sesión atómicamente ya marcada como terminada y con duración
@@ -350,7 +352,7 @@ export async function persistActiveWorkout(
         user_id: userId,
         started_at: startedAt,
         finished_at: finishedAt,
-        duration_secs: durationSecs,
+        duration_secs: safeDurationSecs,
       })
       .select()
       .single();
@@ -361,9 +363,10 @@ export async function persistActiveWorkout(
   const sessionId = session.id;
 
   // 2. Filtrar ejercicios que tengan series registradas
-  const exercisesWithSets = workout.exercises.filter(
-    (ex) => ex.sets && ex.sets.length > 0
-  );
+  const exercisesWithSets = (workout.exercises ?? [])
+    .filter((ex) => ex && Array.isArray(ex.sets))
+    .map((ex) => ({ ...ex, sets: ex.sets.filter(Boolean) }))
+    .filter((ex) => ex.sets.length > 0);
 
   if (exercisesWithSets.length === 0) {
     return sessionId;
@@ -376,7 +379,7 @@ export async function persistActiveWorkout(
     exercise_id: ex.exerciseId,
     exercise_name: ex.exerciseName,
     category: ex.category,
-    order_index: ex.orderIndex ?? idx,
+    order_index: idx,
   }));
 
   const dbExercises = await withRetry(async () => {
@@ -391,22 +394,22 @@ export async function persistActiveWorkout(
   // 4. Preparar e insertar todas las series en un solo batch
   const allSetsPayload: any[] = [];
   for (const dbEx of dbExercises) {
-    const originalEx = exercisesWithSets.find(
-      (e) => (e.orderIndex ?? 0) === dbEx.order_index && e.exerciseId === dbEx.exercise_id
-    ) || exercisesWithSets.find((e) => e.exerciseId === dbEx.exercise_id);
+    const originalEx =
+      exercisesWithSets[dbEx.order_index] ??
+      exercisesWithSets.find((e) => e.exerciseId === dbEx.exercise_id);
 
     if (originalEx) {
       for (const set of originalEx.sets) {
-        if (!set.completed) continue;
+        if (!set || set.completed === false) continue;
         allSetsPayload.push({
           session_exercise_id: dbEx.id,
           user_id: userId,
           set_number: set.setNumber,
-          reps: originalEx.category === 'Cardio' ? null : set.reps,
-          weight_kg: originalEx.category === 'Cardio' ? null : set.weight_kg,
+          reps: originalEx.category === 'Cardio' ? null : (Number.isFinite(Number(set.reps)) ? Number(set.reps) : 0),
+          weight_kg: originalEx.category === 'Cardio' ? null : (Number.isFinite(Number(set.weight_kg)) ? Number(set.weight_kg) : 0),
           duration_secs: set.duration_secs ?? null,
           notes: set.notes ?? null,
-          rest_secs: set.rest_secs,
+          rest_secs: Number.isFinite(Number(set.rest_secs)) ? Number(set.rest_secs) : null,
         });
       }
     }
